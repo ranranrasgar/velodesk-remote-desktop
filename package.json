@@ -1,0 +1,12 @@
+{
+  "name": "velodesk-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "signaling:dev": "cargo run -p signaling-server",
+    "desktop:dev": "npm --prefix apps/desktop run tauri dev",
+    "desktop:build": "npm --prefix apps/desktop run tauri build",
+    "desktop:ui": "npm --prefix apps/desktop run dev",
+    "test:rust": "cargo test --workspace"
+  }
+}

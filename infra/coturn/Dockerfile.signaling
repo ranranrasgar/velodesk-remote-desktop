@@ -1,0 +1,14 @@
+FROM rust:1.85-bookworm AS builder
+WORKDIR /app
+COPY Cargo.toml Cargo.lock* ./
+COPY crates ./crates
+COPY apps/signaling-server ./apps/signaling-server
+# Build only the standalone signaling server binary
+RUN cargo build --release --manifest-path apps/signaling-server/Cargo.toml
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /app/apps/signaling-server/target/release/signaling-server /usr/local/bin/signaling-server
+EXPOSE 8787
+ENV PORT=8787
+CMD ["signaling-server"]

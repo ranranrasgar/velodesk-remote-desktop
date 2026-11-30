@@ -1,0 +1,44 @@
+[package]
+name = "velodesk-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "velodesk_desktop_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+arboard = "3.4"
+axum = "0.8"
+capture = { path = "../../../crates/capture" }
+dirs = "6.0"
+hex.workspace = true
+if-addrs = "0.13"
+input = { path = "../../../crates/input" }
+remote-core = { path = "../../../crates/remote-core" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+signaling-server = { path = "../../signaling-server" }
+socket2 = "0.6"
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Shutdown",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>VeloDesk membutuhkan izin Rekam Layar agar layar Mac ini dapat ditampilkan ke perangkat rekan saat sesi remote aktif atau saat mengambil Snip Tool.</string>
+  <key>NSAccessibilityUsageDescription</key>
+  <string>VeloDesk membutuhkan izin Aksesibilitas agar kontrol mouse dan keyboard jarak jauh dapat berjalan di Mac ini.</string>
+</dict>
+</plist>

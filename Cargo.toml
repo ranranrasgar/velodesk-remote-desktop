@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/remote-core",
+    "crates/capture",
+    "crates/input",
+    "apps/signaling-server",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+futures-util = "0.3"
+hex = "0.4"
+hmac = "0.12"
+jpeg-encoder = "0.6"
+rand = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+tokio = { version = "1.43", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.11", features = ["v4", "serde"] }
