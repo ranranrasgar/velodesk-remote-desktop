@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       signaling_url:
-        description: "Default Signaling WebSocket URL baked into installers (optional, kosongkan untuk LAN Auto)"
+        description: "Default Signaling WebSocket URL baked into installers"
         required: false
-        default: ""
+        default: "ws://76.13.195.167:8787/ws"
   push:
     tags:
       - "v*"

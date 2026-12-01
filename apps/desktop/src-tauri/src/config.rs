@@ -286,7 +286,7 @@ impl Default for DeviceConfig {
             .or_else(|_| std::env::var("HOSTNAME"))
             .unwrap_or_else(|_| "VeloDesk-PC".to_string());
         let default_sig = option_env!("VELODESK_SIGNALING_URL")
-            .unwrap_or("ws://127.0.0.1:8787/ws")
+            .unwrap_or("ws://76.13.195.167:8787/ws")
             .to_string();
         Self {
             device_id: generate_device_id(),

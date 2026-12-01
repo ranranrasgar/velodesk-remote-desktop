@@ -1,3 +1,5 @@
+name: velodesk
+
 services:
   signaling:
     build:
@@ -5,20 +7,40 @@ services:
       dockerfile: infra/coturn/Dockerfile.signaling
     container_name: velodesk-signaling
     restart: unless-stopped
+    networks:
+      - velodesk-net
     ports:
-      - "8787:8787"
+      - "${SIGNALING_PORT:-8787}:8787"
     environment:
       PORT: "8787"
-      STUN_URL: "stun:stun.l.google.com:19302"
-      # Set TURN_URL to your public IP or domain when deploying in production:
-      # TURN_URL: "turn:turn.yourdomain.com:3478"
-      # TURN_USER: "velodesk"
-      # TURN_PASS: "change-me-strong-secret"
+      STUN_URL: "${STUN_URL:-stun:stun.l.google.com:19302}"
+      TURN_URL: "${TURN_URL:-turn:76.13.195.167:3478}"
+      TURN_USER: "${TURN_USER:-velodesk}"
+      TURN_PASS: "${TURN_PASS:?Set TURN_PASS in infra/coturn/.env}"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8787/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   coturn:
     image: coturn/coturn:4.6.2
     container_name: velodesk-coturn
     restart: unless-stopped
+    # Host networking avoids spawning 100+ docker-proxy processes for UDP relay ports.
+    # Only binds ports explicitly configured in turnserver.conf (3478, 5349, 49152-49252).
     network_mode: host
     volumes:
       - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command:
+      - "-c"
+      - "/etc/coturn/turnserver.conf"
+      - "--external-ip=${VPS_PUBLIC_IP:-76.13.195.167}"
+      - "--realm=${TURN_REALM:-76.13.195.167}"
+      - "--user=${TURN_USER:-velodesk}:${TURN_PASS:?Set TURN_PASS in infra/coturn/.env}"
+
+networks:
+  velodesk-net:
+    name: velodesk-net
+    driver: bridge
