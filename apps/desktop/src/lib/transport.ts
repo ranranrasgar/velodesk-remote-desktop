@@ -59,6 +59,7 @@ export class PeerTransport {
     role: "viewer" | "host";
     iceServers: IceServerConfig[];
     signaling: SignalingClient;
+    preferRelayOnly?: boolean;
     callbacks: TransportCallbacks;
   }) {
     this.sessionId = opts.sessionId;
@@ -80,7 +81,7 @@ export class PeerTransport {
       this.handleIncomingBinary(packet);
     });
 
-    this.setupPeerConnection();
+    this.setupPeerConnection(Boolean(opts.preferRelayOnly));
   }
 
   private setRoute(route: TransportRoute) {
@@ -89,7 +90,7 @@ export class PeerTransport {
     this.callbacks.onRouteChange?.(route);
   }
 
-  private setupPeerConnection() {
+  private setupPeerConnection(preferRelayOnly = false) {
     this.pc.onicecandidate = (ev) => {
       if (ev.candidate && !this.closed) {
         this.signaling.send({
@@ -132,12 +133,20 @@ export class PeerTransport {
       };
     }
 
-    // Activate binary WS relay quickly if P2P ICE takes > 850ms; auto-upgrades if P2P opens later.
-    this.fallbackTimer = window.setTimeout(() => {
-      if (!this.isDataChannelReady() && !this.closed) {
-        this.activateRelayFallback();
-      }
-    }, 850);
+    // Activate binary WS relay quickly if P2P ICE takes > 850ms (or immediately if "ws" mode).
+    if (preferRelayOnly) {
+      window.setTimeout(() => {
+        if (!this.closed) {
+          this.activateRelayFallback();
+        }
+      }, 0);
+    } else {
+      this.fallbackTimer = window.setTimeout(() => {
+        if (!this.isDataChannelReady() && !this.closed) {
+          this.activateRelayFallback();
+        }
+      }, 850);
+    }
 
     this.statsTimer = window.setInterval(() => this.pollStats(), 2000);
     if (this.role === "viewer") {
@@ -289,32 +298,48 @@ export class PeerTransport {
   sendBinaryPacket(packet: Uint8Array): boolean {
     const isVideo = packet.length > 0 && packet[0] === MAGIC_VIDEO_CHUNK;
     const dc = isVideo ? this.videoDc : this.ctrlDc;
-    if (dc?.readyState === "open") {
-      if (isVideo && packet.length >= 11) {
-        const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
-        const frameId = view.getUint32(1, false);
-        const chunkIdx = view.getUint16(5, false);
-        const encoding = packet[10];
+    let videoMeta: { frameId: number; chunkIdx: number; encoding: number } | null =
+      null;
+    if (isVideo && packet.length >= 11) {
+      const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
+      videoMeta = {
+        frameId: view.getUint32(1, false),
+        chunkIdx: view.getUint16(5, false),
+        encoding: packet[10],
+      };
+    }
 
-        if (this.droppedVideoFrameId === frameId) {
-          return false;
-        }
-        // Only drop on frame boundary (chunkIdx === 0) so multi-chunk keyframes during
-        // window Minimize/Maximize/Close transitions are never torn mid-frame.
-        const highWater =
-          encoding === 0 ? VIDEO_BUFFER_HIGH_WATER * 4 : VIDEO_BUFFER_HIGH_WATER;
-        if (chunkIdx === 0 && dc.bufferedAmount > highWater) {
-          this.droppedVideoFrameId = frameId;
-          return false;
-        }
-        if (chunkIdx === 0) {
-          this.droppedVideoFrameId = null;
-        }
+    const shouldBackpressureDrop = (bufferedAmount: number): boolean => {
+      if (!videoMeta) return false;
+      if (this.droppedVideoFrameId === videoMeta.frameId) {
+        return true;
+      }
+      // Only drop on frame boundary (chunkIdx === 0) so multi-chunk keyframes are never torn mid-frame.
+      const highWater =
+        videoMeta.encoding === 0
+          ? VIDEO_BUFFER_HIGH_WATER * 4
+          : VIDEO_BUFFER_HIGH_WATER;
+      if (videoMeta.chunkIdx === 0 && bufferedAmount > highWater) {
+        this.droppedVideoFrameId = videoMeta.frameId;
+        return true;
+      }
+      if (videoMeta.chunkIdx === 0) {
+        this.droppedVideoFrameId = null;
+      }
+      return false;
+    };
+
+    if (dc?.readyState === "open") {
+      if (shouldBackpressureDrop(dc.bufferedAmount)) {
+        return false;
       }
       dc.send(packet as Uint8Array<ArrayBuffer>);
       return true;
     }
     if (this.relayEnabled) {
+      if (shouldBackpressureDrop(this.signaling.getBufferedAmount())) {
+        return false;
+      }
       return this.signaling.sendRelayPacket(this.sessionId, packet);
     }
     return false;

@@ -19,7 +19,13 @@ export class SignalingClient {
   private disposed = false;
 
   public iceServers: IceServerConfig[] = [
-    { urls: ["stun:stun.l.google.com:19302"] },
+    {
+      urls: [
+        "stun:stun.l.google.com:19302",
+        "stun:stun1.l.google.com:19302",
+        "stun:stun.cloudflare.com:3478",
+      ],
+    },
   ];
 
   private msgListeners = new Set<SignalingListener>();
@@ -146,6 +152,14 @@ export class SignalingClient {
       this.emitStatus("offline");
       this.reconnectTimer = window.setTimeout(() => this.openSocket(), 3000);
     }
+  }
+
+  isOpen(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  getBufferedAmount(): number {
+    return this.ws?.bufferedAmount ?? 0;
   }
 
   send(msg: SignalingMessage): boolean {

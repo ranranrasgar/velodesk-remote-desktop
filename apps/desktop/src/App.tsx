@@ -235,6 +235,7 @@ export function App() {
     Map<string, { count: number; windowStart: number }>
   >(new Map());
   const pendingSecretsRef = useRef<Map<string, string>>(new Map());
+  const connectTimersRef = useRef<Map<string, number>>(new Map());
 
   // Host per-session maps
   const hostTransportsRef = useRef<Map<string, PeerTransport>>(new Map());
@@ -286,6 +287,32 @@ export function App() {
   navTabRef.current = navTab;
   outgoingSessionsRef.current = outgoingSessions;
   incomingSessionsRef.current = incomingSessions;
+
+  const clearConnectTimer = useCallback((sessionId: string) => {
+    const t = connectTimersRef.current.get(sessionId);
+    if (t !== undefined) {
+      window.clearTimeout(t);
+      connectTimersRef.current.delete(sessionId);
+    }
+  }, []);
+
+  const armConnectTimeout = useCallback(
+    (sessionId: string, errorMessage: string, delayMs = 12000) => {
+      clearConnectTimer(sessionId);
+      const timer = window.setTimeout(() => {
+        connectTimersRef.current.delete(sessionId);
+        setOutgoingSessions((prev) =>
+          prev.map((s) =>
+            s.sessionId === sessionId && s.status !== "connected" && !s.error
+              ? { ...s, error: errorMessage }
+              : s
+          )
+        );
+      }, delayMs);
+      connectTimersRef.current.set(sessionId, timer);
+    },
+    [clearConnectTimer]
+  );
 
   const appendChatRecordLocal = useCallback(
     async (rec: ChatMessageRecord) => {
@@ -623,6 +650,7 @@ export function App() {
         role: "host",
         iceServers: sig.iceServers,
         signaling: sig,
+        preferRelayOnly: id.settings.connection.transport_protocol === "ws",
         callbacks: {
           onReady: () => {
             void startStreamWhenReady();
@@ -921,6 +949,7 @@ export function App() {
         viewerSigsRef.current.delete(sessionId);
       }
       pendingSecretsRef.current.delete(sessionId);
+      clearConnectTimer(sessionId);
       fpsCountersRef.current.delete(sessionId);
       clearSessionCanvasCache(sessionId);
 
@@ -1077,6 +1106,7 @@ export function App() {
         }
 
         case "connect_challenge": {
+          clearConnectTimer(msg.session_id);
           const vs = outgoingSessionsRef.current.find(
             (s) => s.sessionId === msg.session_id
           );
@@ -1120,6 +1150,7 @@ export function App() {
         }
 
         case "connect_accepted": {
+          clearConnectTimer(msg.session_id);
           const vs = outgoingSessionsRef.current.find(
             (s) => s.sessionId === msg.session_id
           );
@@ -1193,6 +1224,8 @@ export function App() {
             role: "viewer",
             iceServers: sigEntry.sig.iceServers,
             signaling: sigEntry.sig,
+            preferRelayOnly:
+              curIdentity?.settings.connection.transport_protocol === "ws",
             callbacks: {
               onReady: () => {
                 transport.sendControl({ type: "request_keyframe" });
@@ -1507,6 +1540,7 @@ export function App() {
         }
 
         case "connect_rejected": {
+          clearConnectTimer(msg.session_id);
           pushNotification(
             "Koneksi Ditolak",
             msg.reason || "Host menolak permintaan koneksi.",
@@ -1522,6 +1556,7 @@ export function App() {
         }
 
         case "disconnect": {
+          clearConnectTimer(msg.session_id);
           if (hostTransportsRef.current.has(msg.session_id)) {
             await stopHostSession(msg.session_id, false);
           }
@@ -1546,6 +1581,13 @@ export function App() {
 
         case "error": {
           showQuickToast(msg.message, "error");
+          setOutgoingSessions((prev) =>
+            prev.map((s) =>
+              s.status !== "connected" && !s.error
+                ? { ...s, error: msg.message }
+                : s
+            )
+          );
           break;
         }
       }
@@ -1554,6 +1596,7 @@ export function App() {
       appendChatRecordLocal,
       beginHostStream,
       cleanupViewerSession,
+      clearConnectTimer,
       persistSessionStart,
       persistTransferLog,
       pushClipboardSnippet,
@@ -1676,6 +1719,8 @@ export function App() {
       });
       hostStreamSocketsRef.current.forEach((ws) => ws.close());
       hostControlSocketsRef.current.forEach((ws) => ws.close());
+      connectTimersRef.current.forEach((t) => window.clearTimeout(t));
+      connectTimersRef.current.clear();
       hostTransportsRef.current.forEach((t) => t.close());
       cloudSig.dispose();
       localHub.dispose();
@@ -1725,6 +1770,7 @@ export function App() {
 
     let resolvedPeer: LanPeerInfo | undefined = knownLanPeer;
     let targetId = digitsOnly;
+    const savedDevByDigits = id.devices.find((d) => d.id === targetId);
 
     if (!resolvedPeer && !/^\d{9}$/.test(digitsOnly)) {
       try {
@@ -1736,6 +1782,23 @@ export function App() {
         showQuickToast(`Gagal menghubungi alamat: ${String(err)}`, "error");
         return;
       }
+    } else if (
+      !resolvedPeer &&
+      /^\d{9}$/.test(digitsOnly) &&
+      savedDevByDigits?.last_ip &&
+      !cloudSig.isOpen()
+    ) {
+      // Routed subnet / VPN fallback: probe previously known IP if UDP discovery cannot cross routers.
+      try {
+        const probed = await invoke<LanPeerInfo>("resolve_direct_ip_peer", {
+          address: savedDevByDigits.last_ip,
+        });
+        if (probed.device_id === targetId) {
+          resolvedPeer = probed;
+        }
+      } catch {
+        // Fallback cleanly to Signaling / Relay check below
+      }
     }
 
     const sessionId = crypto.randomUUID();
@@ -1744,6 +1807,17 @@ export function App() {
     }
 
     const savedDev = id.devices.find((d) => d.id === targetId);
+    const sigUrlTrimmed = id.signaling_url.trim();
+    const isLocalhostSig =
+      !sigUrlTrimmed ||
+      /^wss?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0)(:|\/|$)/i.test(sigUrlTrimmed);
+    const offlineRelayError =
+      !resolvedPeer && !cloudSig.isOpen()
+        ? isLocalhostSig
+          ? `Perangkat tidak berada di LAN yang sama, sedangkan URL Server Signaling/Relay masih ${sigUrlTrimmed || "kosong (localhost)"}. Untuk remote beda jaringan/internet, jalankan Signaling Server di VPS dan isi URL-nya di Pengaturan → Koneksi, atau sambungkan langsung lewat IP VPN (Tailscale / ZeroTier / Radmin).`
+          : `Tidak dapat terhubung ke Server Signaling (${sigUrlTrimmed}). Pastikan server aktif dan koneksi internet tersedia.`
+        : undefined;
+
     const newSession: OutgoingViewerSession = {
       sessionId,
       targetId,
@@ -1765,6 +1839,7 @@ export function App() {
       rttMs: null,
       fps: 0,
       startedAt: Date.now(),
+      error: offlineRelayError,
     };
 
     setOutgoingSessions((prev) => [...prev, newSession]);
@@ -1790,12 +1865,19 @@ export function App() {
             viewer_name: id.device_name,
             mode: "pin_or_password",
           });
-        } else if (st === "offline" && !requestSent) {
-          showQuickToast(
-            `Tidak dapat menghubungi peer LAN di ${resolvedPeer?.ws_url}`,
-            "error"
+          armConnectTimeout(
+            sessionId,
+            `Host LAN/IP (${resolvedPeer?.ip}) tidak merespons permintaan koneksi dalam 12 detik.`
           );
-          void cleanupViewerSession(sessionId, false, "Unreachable", "ditolak");
+        } else if (st === "offline" && !requestSent) {
+          clearConnectTimer(sessionId);
+          const errMsg = `Tidak dapat menghubungi peer langsung di ${resolvedPeer?.ws_url}. Pastikan VeloDesk aktif di perangkat tujuan dan port ${resolvedPeer?.ws_port ?? 21118} tidak diblokir firewall.`;
+          showQuickToast(errMsg, "error");
+          setOutgoingSessions((prev) =>
+            prev.map((s) =>
+              s.sessionId === sessionId ? { ...s, error: errMsg } : s
+            )
+          );
         }
       });
 
@@ -1808,17 +1890,16 @@ export function App() {
       return;
     }
 
-    if (!id.signaling_url.trim()) {
+    if (offlineRelayError) {
       showQuickToast(
-        "ID tujuan tidak ditemukan di LAN dan URL Relay belum diatur.",
+        "Server Signaling/Relay beda jaringan belum terhubung.",
         "warning"
       );
-      void cleanupViewerSession(sessionId, false, "No relay", "ditolak");
       return;
     }
 
     viewerSigsRef.current.set(sessionId, { sig: cloudSig, ownsSocket: false });
-    cloudSig.send({
+    const sent = cloudSig.send({
       type: "connect_request",
       session_id: sessionId,
       target_id: targetId,
@@ -1826,6 +1907,23 @@ export function App() {
       viewer_name: id.device_name,
       mode: "pin_or_password",
     });
+    if (!sent) {
+      setOutgoingSessions((prev) =>
+        prev.map((s) =>
+          s.sessionId === sessionId
+            ? {
+                ...s,
+                error: `Gagal mengirim permintaan ke Server Signaling (${sigUrlTrimmed}).`,
+              }
+            : s
+        )
+      );
+      return;
+    }
+    armConnectTimeout(
+      sessionId,
+      `Perangkat tujuan (${formatDeskId(targetId)}) tidak merespons atau tidak terhubung ke Server Signaling (${sigUrlTrimmed}).`
+    );
   };
 
   const handleSubmitPin = async (secret: string) => {
@@ -2922,6 +3020,7 @@ export function App() {
           {navTab === "settings" && (
             <SettingsPage
               identity={identity}
+              signalingStatus={signalingStatus}
               onSaveSettings={async (opts) => {
                 const updated = await invoke<HostIdentity>(
                   "update_full_settings",
@@ -2962,6 +3061,17 @@ export function App() {
                   "reset_full_settings"
                 );
                 setIdentity(updated);
+                if (updated.signaling_url.trim()) {
+                  cloudSignalingRef.current?.connect(updated.signaling_url, {
+                    device_id: updated.device_id,
+                    device_name: updated.device_name,
+                    platform: updated.platform,
+                    unattended_enabled: updated.unattended_enabled,
+                  });
+                } else {
+                  cloudSignalingRef.current?.dispose();
+                  setSignalingStatus("offline");
+                }
                 showQuickToast(
                   "Pengaturan dikembalikan ke standar awal.",
                   "info"

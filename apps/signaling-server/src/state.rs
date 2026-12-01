@@ -68,11 +68,21 @@ impl AppState {
 
         let stun_url = std::env::var("STUN_URL")
             .unwrap_or_else(|_| "stun:stun.l.google.com:19302".to_string());
-        let mut servers = vec![IceServerConfig {
-            urls: vec![stun_url],
-            username: None,
-            credential: None,
-        }];
+        let mut servers = vec![
+            IceServerConfig {
+                urls: vec![stun_url],
+                username: None,
+                credential: None,
+            },
+            IceServerConfig {
+                urls: vec![
+                    "stun:stun1.l.google.com:19302".to_string(),
+                    "stun:stun.cloudflare.com:3478".to_string(),
+                ],
+                username: None,
+                credential: None,
+            },
+        ];
 
         if let Ok(turn_url) = std::env::var("TURN_URL") {
             if !turn_url.trim().is_empty() {

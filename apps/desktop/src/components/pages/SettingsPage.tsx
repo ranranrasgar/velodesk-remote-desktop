@@ -25,6 +25,7 @@ import type {
 
 interface SettingsPageProps {
   identity: HostIdentity;
+  signalingStatus?: "connecting" | "online" | "offline";
   onSaveSettings: (opts: {
     deviceName: string;
     signalingUrl: string;
@@ -78,6 +79,7 @@ function ToggleSwitch({
 
 export function SettingsPage({
   identity,
+  signalingStatus = "offline",
   onSaveSettings,
   onResetSettings,
   onSetUnattendedPassword,
@@ -549,14 +551,41 @@ export function SettingsPage({
                   </select>
                 </div>
 
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-slate-600">URL Relay Opsional</span>
-                  <input
-                    value={signalingUrl}
-                    onChange={(e) => setSignalingUrl(e.target.value)}
-                    placeholder="Kosongkan untuk LAN Otomatis"
-                    className="w-52 rounded-xl border border-slate-200 bg-[#F8FAFD] px-3 py-2 font-mono text-[11px]"
-                  />
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <span className="text-slate-600">
+                        URL Server Signaling / Relay
+                      </span>
+                      <span
+                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          signalingStatus === "online"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : signalingStatus === "connecting"
+                            ? "bg-amber-50 text-amber-700"
+                            : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        {signalingStatus === "online"
+                          ? "Online"
+                          : signalingStatus === "connecting"
+                          ? "Menghubungkan..."
+                          : "Offline"}
+                      </span>
+                    </div>
+                    <input
+                      value={signalingUrl}
+                      onChange={(e) => setSignalingUrl(e.target.value)}
+                      placeholder="wss://domain-anda/ws atau ws://IP-VPS:8787/ws"
+                      className="w-64 rounded-xl border border-slate-200 bg-[#F8FAFD] px-3 py-2 font-mono text-[11px]"
+                    />
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-500">
+                    Untuk beda jaringan internet, kedua perangkat wajib
+                    terhubung ke server signaling/relay publik yang sama (atau
+                    gunakan IP VPN seperti Tailscale/ZeroTier di kotak
+                    hubungan). LAN lokal otomatis berjalan tanpa server relay.
+                  </p>
                 </div>
 
                 <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-slate-700">

@@ -168,9 +168,9 @@ export function Sidebar({
             </div>
             <div className="truncate text-[11px] text-slate-500">
               {signalingConnected
-                ? "Relay + LAN Siap"
+                ? "Internet Relay + LAN Siap"
                 : localHubReady
-                ? "Mode LAN Direct Siap"
+                ? "LAN/VPN Siap (Relay Offline)"
                 : "Offline"}
             </div>
           </div>

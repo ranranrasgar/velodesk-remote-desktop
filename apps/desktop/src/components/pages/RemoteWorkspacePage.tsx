@@ -1,5 +1,14 @@
 import { useCallback, useState } from "react";
-import { Loader2, Monitor, Play, Plus, X } from "lucide-react";
+import {
+  AlertCircle,
+  Loader2,
+  Monitor,
+  Play,
+  Plus,
+  RotateCcw,
+  Settings,
+  X,
+} from "lucide-react";
 import type { AssembledFrame } from "../../lib/packetCodec";
 import type {
   ChatMessageRecord,
@@ -306,28 +315,72 @@ export function RemoteWorkspacePage({
       <div className="min-h-0 flex-1">
         {activeSession.status !== "connected" ? (
           <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs">
-            <Loader2 className="h-8 w-8 animate-spin text-[#1D4ED8]" />
-            <div className="mt-3 text-sm font-bold text-[#0F274A]">
-              Menghubungkan ke {activeSession.hostName}...
-            </div>
-            <div className="mt-1 text-xs text-slate-500">
-              {activeSession.status === "awaiting_pin"
-                ? "Menunggu verifikasi PIN atau Kata Sandi Sesi..."
-                : activeSession.status === "connecting"
-                ? "Menyiapkan jalur video & kendali P2P terenkripsi..."
-                : "Mengirim permintaan koneksi ke host..."}
-            </div>
-            {activeSession.error && (
-              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
-                {activeSession.error}
-              </div>
+            {activeSession.error ? (
+              <>
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+                  <AlertCircle className="h-6 w-6" />
+                </div>
+                <div className="mt-3 text-sm font-bold text-[#0F274A]">
+                  Gagal Menghubungkan ke {activeSession.hostName}
+                </div>
+                <div className="mt-2 max-w-md rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs leading-relaxed text-rose-700">
+                  {activeSession.error}
+                </div>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    onClick={() => {
+                      const target =
+                        activeSession.hostIp || activeSession.targetId;
+                      const mode =
+                        activeSession.desiredTab === "files"
+                          ? "files"
+                          : "remote";
+                      onCloseSession(activeSession.sessionId);
+                      if (target) {
+                        onConnect({ targetInput: target, mode });
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#163A70] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Coba Lagi
+                  </button>
+                  <button
+                    onClick={() => onNavigate("settings")}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-[#0F274A] hover:bg-slate-50"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                    Pengaturan Relay
+                  </button>
+                  <button
+                    onClick={() => onCloseSession(activeSession.sessionId)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <Loader2 className="h-8 w-8 animate-spin text-[#1D4ED8]" />
+                <div className="mt-3 text-sm font-bold text-[#0F274A]">
+                  Menghubungkan ke {activeSession.hostName}...
+                </div>
+                <div className="mt-1 text-xs text-slate-500">
+                  {activeSession.status === "awaiting_pin"
+                    ? "Menunggu verifikasi PIN atau Kata Sandi Sesi..."
+                    : activeSession.status === "connecting"
+                    ? "Menyiapkan jalur video & kendali P2P terenkripsi..."
+                    : "Mengirim permintaan koneksi ke host..."}
+                </div>
+                <button
+                  onClick={() => onCloseSession(activeSession.sessionId)}
+                  className="mt-4 rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Batalkan Koneksi
+                </button>
+              </>
             )}
-            <button
-              onClick={() => onCloseSession(activeSession.sessionId)}
-              className="mt-4 rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-            >
-              Batalkan Koneksi
-            </button>
           </div>
         ) : (
           <RemoteSessionView
