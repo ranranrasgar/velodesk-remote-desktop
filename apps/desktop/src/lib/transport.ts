@@ -2,8 +2,10 @@ import {
   decodePacket,
   encodeJsonControl,
   FrameAssembler,
+  MAGIC_AUDIO_FRAME,
   MAGIC_VIDEO_CHUNK,
   type AssembledFrame,
+  type AudioFramePacket,
   type DecodedFileChunk,
 } from "./packetCodec";
 import type { SignalingClient } from "./signaling";
@@ -17,6 +19,7 @@ import type {
 export interface TransportCallbacks {
   onReady?: () => void;
   onFrame?: (frame: AssembledFrame) => void;
+  onAudioFrame?: (audio: AudioFramePacket) => void;
   onControl?: (msg: ControlMessage) => void;
   onFileChunk?: (chunk: DecodedFileChunk) => void;
   onRouteChange?: (route: TransportRoute) => void;
@@ -24,6 +27,7 @@ export interface TransportCallbacks {
 }
 
 const VIDEO_BUFFER_HIGH_WATER = 256 * 1024;
+const AUDIO_BUFFER_HIGH_WATER = 192 * 1024;
 
 /**
  * Manages P2P WebRTC DataChannels (`velodesk-ctrl` and `velodesk-video`) with
@@ -215,6 +219,8 @@ export class PeerTransport {
       if (assembled) {
         this.callbacks.onFrame?.(assembled);
       }
+    } else if (pkt.kind === "audio_frame") {
+      this.callbacks.onAudioFrame?.(pkt.audio);
     } else if (pkt.kind === "control") {
       this.callbacks.onControl?.(pkt.message);
     } else if (pkt.kind === "file_chunk") {
@@ -297,7 +303,8 @@ export class PeerTransport {
 
   sendBinaryPacket(packet: Uint8Array): boolean {
     const isVideo = packet.length > 0 && packet[0] === MAGIC_VIDEO_CHUNK;
-    const dc = isVideo ? this.videoDc : this.ctrlDc;
+    const isAudio = packet.length > 0 && packet[0] === MAGIC_AUDIO_FRAME;
+    const dc = isVideo || isAudio ? this.videoDc : this.ctrlDc;
     let videoMeta: { frameId: number; chunkIdx: number; encoding: number } | null =
       null;
     if (isVideo && packet.length >= 11) {
@@ -310,6 +317,9 @@ export class PeerTransport {
     }
 
     const shouldBackpressureDrop = (bufferedAmount: number): boolean => {
+      if (isAudio) {
+        return bufferedAmount > AUDIO_BUFFER_HIGH_WATER;
+      }
       if (!videoMeta) return false;
       if (this.droppedVideoFrameId === videoMeta.frameId) {
         return true;

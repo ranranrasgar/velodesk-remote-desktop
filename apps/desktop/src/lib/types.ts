@@ -445,6 +445,37 @@ export type ControlMessage =
       allow_file_transfer: boolean;
     }
   | { type: "remote_action_request"; action: "lock_screen" }
+  | { type: "cursor_shape"; shape: string }
+  | { type: "audio_toggle"; enabled: boolean }
+  | {
+      type: "call_invite";
+      call_id: string;
+      with_video: boolean;
+      caller_name: string;
+    }
+  | {
+      type: "call_accept";
+      call_id: string;
+      with_video: boolean;
+      callee_name: string;
+    }
+  | { type: "call_reject"; call_id: string; reason?: string | null }
+  | { type: "call_end"; call_id: string }
+  | { type: "call_rtc_offer"; call_id: string; sdp: string }
+  | { type: "call_rtc_answer"; call_id: string; sdp: string }
+  | {
+      type: "call_rtc_ice";
+      call_id: string;
+      candidate: string;
+      sdp_mid?: string | null;
+      sdp_m_line_index?: number | null;
+    }
+  | {
+      type: "call_media_state";
+      call_id: string;
+      mic_enabled: boolean;
+      cam_enabled: boolean;
+    }
   | { type: "heartbeat"; ts_ms: number }
   | { type: "heartbeat_ack"; ts_ms: number };
 

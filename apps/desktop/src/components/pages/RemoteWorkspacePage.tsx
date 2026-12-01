@@ -30,6 +30,9 @@ interface RemoteWorkspacePageProps {
   sessions: OutgoingViewerSession[];
   activeSessionId: string | null;
   fileProgress: string | null;
+  cursorBySession: Record<string, string>;
+  audioMutedBySession: Record<string, boolean>;
+  hasActiveCall: boolean;
   chatMessages: ChatMessageRecord[];
   clipboardBySession: Map<string, ClipboardSnippet[]>;
   transferHistory: TransferLogEntry[];
@@ -41,6 +44,8 @@ interface RemoteWorkspacePageProps {
   onToggleFullscreen: () => void;
   onSelectSession: (sessionId: string) => void;
   onCloseSession: (sessionId: string) => void;
+  onToggleHostAudio: (sessionId: string) => void;
+  onStartCall: (sessionId: string, withVideo: boolean) => void;
   onConnect: (opts: { targetInput: string; mode: "remote" | "files" }) => void;
   onSwitchToFiles: (sessionId: string) => void;
   onSendControl: (sessionId: string, msg: ControlMessage) => void;
@@ -68,6 +73,9 @@ export function RemoteWorkspacePage({
   sessions,
   activeSessionId,
   fileProgress,
+  cursorBySession,
+  audioMutedBySession,
+  hasActiveCall,
   chatMessages,
   clipboardBySession,
   transferHistory,
@@ -76,6 +84,8 @@ export function RemoteWorkspacePage({
   onToggleFullscreen,
   onSelectSession,
   onCloseSession,
+  onToggleHostAudio,
+  onStartCall,
   onConnect,
   onSwitchToFiles,
   onSendControl,
@@ -389,6 +399,9 @@ export function RemoteWorkspacePage({
             rttMs={activeSession.rttMs}
             transportRoute={activeSession.transportRoute}
             fps={activeSession.fps}
+            remoteCursor={cursorBySession[activeSession.sessionId] || "default"}
+            hostAudioMuted={Boolean(audioMutedBySession[activeSession.sessionId])}
+            hasActiveCall={hasActiveCall}
             fileProgress={fileProgress}
             chatMessages={sessionChat}
             clipboardSnippets={
@@ -397,6 +410,9 @@ export function RemoteWorkspacePage({
             transferHistory={transferHistory}
             isFullscreen={isFullscreen}
             onToggleFullscreen={onToggleFullscreen}
+            onToggleHostAudio={() => onToggleHostAudio(activeSession.sessionId)}
+            onStartVoiceCall={() => onStartCall(activeSession.sessionId, false)}
+            onStartVideoCall={() => onStartCall(activeSession.sessionId, true)}
             onSendControl={(msg) => onSendControl(activeSession.sessionId, msg)}
             onSendFile={(file) => onSendFile(activeSession.sessionId, file)}
             onSendChatText={(txt) =>

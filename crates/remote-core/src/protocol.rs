@@ -308,6 +308,48 @@ pub enum ControlMessage {
     RemoteActionRequest {
         action: RemoteSystemAction,
     },
+    CursorShape {
+        shape: String,
+    },
+    AudioToggle {
+        enabled: bool,
+    },
+    CallInvite {
+        call_id: String,
+        with_video: bool,
+        caller_name: String,
+    },
+    CallAccept {
+        call_id: String,
+        with_video: bool,
+        callee_name: String,
+    },
+    CallReject {
+        call_id: String,
+        reason: Option<String>,
+    },
+    CallEnd {
+        call_id: String,
+    },
+    CallRtcOffer {
+        call_id: String,
+        sdp: String,
+    },
+    CallRtcAnswer {
+        call_id: String,
+        sdp: String,
+    },
+    CallRtcIce {
+        call_id: String,
+        candidate: String,
+        sdp_mid: Option<String>,
+        sdp_m_line_index: Option<u16>,
+    },
+    CallMediaState {
+        call_id: String,
+        mic_enabled: bool,
+        cam_enabled: bool,
+    },
     Heartbeat {
         ts_ms: u64,
     },

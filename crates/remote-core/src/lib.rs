@@ -8,8 +8,9 @@ pub use auth::{
     verify_challenge_proof,
 };
 pub use codec::{
-    decode_packet, encode_file_chunk, encode_json_control, encode_video_chunk, split_video_frame,
-    FrameEncoding, Packet, VideoChunkHeader, MAX_CHUNK_PAYLOAD,
+    decode_packet, encode_audio_frame, encode_file_chunk, encode_json_control, encode_video_chunk,
+    split_video_frame, AudioEncoding, AudioFrameHeader, FrameEncoding, Packet, VideoChunkHeader,
+    MAX_CHUNK_PAYLOAD,
 };
 pub use protocol::{
     AuthMode, ControlMessage, DisplaySummary, DriveVolumeInfo, FsEntryInfo, IceServerConfig,

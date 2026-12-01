@@ -2,12 +2,15 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { CallOverlay } from "./components/CallOverlay";
 import { PinPromptModal } from "./components/DeviceModal";
 import { HomePage } from "./components/pages/HomePage";
 import { clearSessionCanvasCache } from "./components/RemoteSessionView";
 import { Sidebar } from "./components/Sidebar";
 import { TopHeader } from "./components/TopHeader";
 import { WindowResizeHandles } from "./components/WindowResizeHandles";
+import { RemoteAudioPlayer } from "./lib/audioPlayer";
+import { CallSessionManager, type CallUiState } from "./lib/callManager";
 
 const ChatPage = lazy(() =>
   import("./components/pages/ChatPage").then((m) => ({ default: m.ChatPage }))
@@ -215,9 +218,18 @@ export function App() {
   const [clipboardBySession, setClipboardBySession] = useState<
     Map<string, ClipboardSnippet[]>
   >(() => new Map());
+  const [cursorBySession, setCursorBySession] = useState<
+    Record<string, string>
+  >({});
+  const [audioMutedBySession, setAudioMutedBySession] = useState<
+    Record<string, boolean>
+  >({});
+  const [activeCall, setActiveCall] = useState<CallUiState | null>(null);
 
   const cloudSignalingRef = useRef<SignalingClient | null>(null);
   const localHostHubRef = useRef<SignalingClient | null>(null);
+  const audioPlayersRef = useRef<Map<string, RemoteAudioPlayer>>(new Map());
+  const callManagerRef = useRef<CallSessionManager | null>(null);
   const identityRef = useRef<HostIdentity | null>(null);
   const navTabRef = useRef<NavTab>("home");
   const outgoingSessionsRef = useRef<OutgoingViewerSession[]>([]);
@@ -390,6 +402,62 @@ export function App() {
     []
   );
 
+  useEffect(() => {
+    const mgr = new CallSessionManager({
+      sendControl: (sid, msg) => {
+        const vt = viewerTransportsRef.current.get(sid);
+        if (vt) return vt.sendControl(msg);
+        const ht = hostTransportsRef.current.get(sid);
+        if (ht) return ht.sendControl(msg);
+        return false;
+      },
+      onStateChange: setActiveCall,
+      onNotify: (text, tone) =>
+        showQuickToast(text, tone === "warn" ? "warning" : tone),
+    });
+    callManagerRef.current = mgr;
+    return () => {
+      mgr.dispose();
+      callManagerRef.current = null;
+    };
+  }, [showQuickToast]);
+
+  const handleToggleHostAudio = useCallback((sessionId: string) => {
+    setAudioMutedBySession((prev) => {
+      const nextMuted = !prev[sessionId];
+      const player = audioPlayersRef.current.get(sessionId);
+      if (player) {
+        player.setMuted(nextMuted);
+      }
+      viewerTransportsRef.current
+        .get(sessionId)
+        ?.sendControl({ type: "audio_toggle", enabled: !nextMuted });
+      return { ...prev, [sessionId]: nextMuted };
+    });
+  }, []);
+
+  const handleStartCall = useCallback(
+    (sessionId: string, withVideo: boolean) => {
+      const vs = outgoingSessionsRef.current.find(
+        (s) => s.sessionId === sessionId
+      );
+      const sigEntry = viewerSigsRef.current.get(sessionId);
+      const curId = identityRef.current;
+      if (!vs || !sigEntry || !curId) {
+        showQuickToast("Sesi remote belum siap untuk panggilan.", "warning");
+        return;
+      }
+      void callManagerRef.current?.startCall({
+        sessionId,
+        peerName: vs.hostName,
+        localName: curId.device_name,
+        withVideo,
+        iceServers: sigEntry.sig.iceServers,
+      });
+    },
+    [showQuickToast]
+  );
+
   const persistSessionStart = useCallback(
     async (entry: SessionLogEntry) => {
       const history = await invoke<SessionLogEntry[]>("record_session_start", {
@@ -448,6 +516,7 @@ export function App() {
         hostControlSocketsRef.current.delete(sessionId);
       }
       await invoke("stop_host_stream", { sessionId }).catch(() => {});
+      callManagerRef.current?.endCallsForSession(sessionId);
       const transport = hostTransportsRef.current.get(sessionId);
       const meta = hostSessionMetaRef.current.get(sessionId);
 
@@ -678,6 +747,23 @@ export function App() {
               await invoke("request_host_keyframe", { sessionId }).catch(
                 () => {}
               );
+              return;
+            }
+            if (ctrl.type === "audio_toggle") {
+              await invoke("set_host_audio_enabled", {
+                sessionId,
+                enabled: ctrl.enabled,
+              }).catch(() => {});
+              return;
+            }
+            if (ctrl.type.startsWith("call_")) {
+              await callManagerRef.current?.handleControl({
+                sessionId,
+                peerName: meta?.viewerName || formatDeskId(viewerId),
+                localName: identityRef.current?.device_name || "Host",
+                iceServers: sig.iceServers,
+                msg: ctrl,
+              });
               return;
             }
             if (
@@ -952,6 +1038,22 @@ export function App() {
       clearConnectTimer(sessionId);
       fpsCountersRef.current.delete(sessionId);
       clearSessionCanvasCache(sessionId);
+      callManagerRef.current?.endCallsForSession(sessionId);
+      const audioPlayer = audioPlayersRef.current.get(sessionId);
+      if (audioPlayer) {
+        audioPlayer.dispose();
+        audioPlayersRef.current.delete(sessionId);
+      }
+      setCursorBySession((prev) => {
+        if (!(sessionId in prev)) return prev;
+        const { [sessionId]: _, ...rest } = prev;
+        return rest;
+      });
+      setAudioMutedBySession((prev) => {
+        if (!(sessionId in prev)) return prev;
+        const { [sessionId]: _, ...rest } = prev;
+        return rest;
+      });
 
       if (vs) {
         await persistSessionEnd(sessionId, endStatus, vs.startedAt);
@@ -1230,6 +1332,14 @@ export function App() {
               onReady: () => {
                 transport.sendControl({ type: "request_keyframe" });
               },
+              onAudioFrame: (audio) => {
+                let player = audioPlayersRef.current.get(msg.session_id);
+                if (!player) {
+                  player = new RemoteAudioPlayer();
+                  audioPlayersRef.current.set(msg.session_id, player);
+                }
+                player.pushFrame(audio);
+              },
               onFrame: (frame) => {
                 frameListenersBySessionRef.current
                   .get(msg.session_id)
@@ -1299,6 +1409,24 @@ export function App() {
                 );
               },
               onControl: async (ctrl) => {
+                if (ctrl.type === "cursor_shape") {
+                  setCursorBySession((prev) =>
+                    prev[msg.session_id] === ctrl.shape
+                      ? prev
+                      : { ...prev, [msg.session_id]: ctrl.shape }
+                  );
+                  return;
+                }
+                if (ctrl.type.startsWith("call_")) {
+                  await callManagerRef.current?.handleControl({
+                    sessionId: msg.session_id,
+                    peerName: msg.host_name,
+                    localName: identityRef.current?.device_name || "Viewer",
+                    iceServers: sigEntry.sig.iceServers,
+                    msg: ctrl,
+                  });
+                  return;
+                }
                 if (ctrl.type === "clipboard_update") {
                   await invoke("set_local_clipboard_text", {
                     text: ctrl.text,
@@ -2713,6 +2841,9 @@ export function App() {
               sessions={outgoingSessions}
               activeSessionId={activeOutgoingId}
               fileProgress={fileProgress}
+              cursorBySession={cursorBySession}
+              audioMutedBySession={audioMutedBySession}
+              hasActiveCall={activeCall !== null}
               chatMessages={chatMessages}
               clipboardBySession={clipboardBySession}
               transferHistory={identity.transfer_history}
@@ -2723,14 +2854,19 @@ export function App() {
               onCloseSession={(sid) =>
                 void cleanupViewerSession(sid, true, "Viewer memutuskan")
               }
+              onToggleHostAudio={handleToggleHostAudio}
+              onStartCall={handleStartCall}
               onConnect={(opts) => void handleConnect(opts)}
               onSwitchToFiles={(sid) => {
                 setActiveOutgoingId(sid);
                 setNavTab("files");
               }}
-              onSendControl={(sid, msg) =>
-                viewerTransportsRef.current.get(sid)?.sendControl(msg)
-              }
+              onSendControl={(sid, msg) => {
+                if (msg.type === "mouse_button" || msg.type === "key_event") {
+                  audioPlayersRef.current.get(sid)?.unlock();
+                }
+                viewerTransportsRef.current.get(sid)?.sendControl(msg);
+              }}
               onSendFile={(sid, f) => void handleQuickSendFile(sid, f)}
               onSendChatText={(sid, txt) => {
                 const s = outgoingSessionsRef.current.find(
@@ -3093,6 +3229,17 @@ export function App() {
           </Suspense>
         </main>
       </div>
+
+      {/* Optional Voice / Video Call Overlay */}
+      <CallOverlay
+        call={activeCall}
+        onAcceptVoice={() => void callManagerRef.current?.acceptIncomingCall(false)}
+        onAcceptVideo={() => void callManagerRef.current?.acceptIncomingCall(true)}
+        onReject={() => callManagerRef.current?.rejectIncomingCall()}
+        onToggleMic={() => callManagerRef.current?.toggleMic()}
+        onToggleCam={() => void callManagerRef.current?.toggleCam()}
+        onEnd={() => callManagerRef.current?.endCall(true)}
+      />
 
       {/* PIN / Unattended Password Modal */}
       {pinPrompt && (

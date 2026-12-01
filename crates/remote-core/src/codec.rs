@@ -6,9 +6,36 @@ pub const MAX_CHUNK_PAYLOAD: usize = 32 * 1024;
 const MAGIC_VIDEO_CHUNK: u8 = 0x01;
 const MAGIC_FILE_CHUNK: u8 = 0x02;
 const MAGIC_JSON_CONTROL: u8 = 0x03;
+const MAGIC_AUDIO_FRAME: u8 = 0x04;
 
 const VIDEO_HEADER_LEN: usize = 19;
 const FILE_HEADER_LEN: usize = 25;
+const AUDIO_HEADER_LEN: usize = 11;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum AudioEncoding {
+    Pcm16 = 0,
+}
+
+impl TryFrom<u8> for AudioEncoding {
+    type Error = CoreError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Pcm16),
+            _ => Err(CoreError::InvalidPacket("unknown audio encoding")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioFrameHeader {
+    pub seq: u32,
+    pub sample_rate: u32,
+    pub channels: u8,
+    pub encoding: AudioEncoding,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -56,6 +83,10 @@ pub enum Packet<'a> {
         payload: &'a [u8],
     },
     JsonControl(&'a [u8]),
+    AudioFrame {
+        header: AudioFrameHeader,
+        payload: &'a [u8],
+    },
 }
 
 pub fn encode_video_chunk(header: &VideoChunkHeader, payload: &[u8]) -> Vec<u8> {
@@ -139,6 +170,17 @@ pub fn encode_json_control(json_bytes: &[u8]) -> Vec<u8> {
     buf
 }
 
+pub fn encode_audio_frame(header: &AudioFrameHeader, payload: &[u8]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(AUDIO_HEADER_LEN + payload.len());
+    buf.push(MAGIC_AUDIO_FRAME);
+    buf.extend_from_slice(&header.seq.to_be_bytes());
+    buf.extend_from_slice(&header.sample_rate.to_be_bytes());
+    buf.push(header.channels);
+    buf.push(header.encoding as u8);
+    buf.extend_from_slice(payload);
+    buf
+}
+
 pub fn decode_packet(data: &[u8]) -> Result<Packet<'_>, CoreError> {
     let (&magic, rest) = data
         .split_first()
@@ -177,6 +219,21 @@ pub fn decode_packet(data: &[u8]) -> Result<Packet<'_>, CoreError> {
             })
         }
         MAGIC_JSON_CONTROL => Ok(Packet::JsonControl(rest)),
+        MAGIC_AUDIO_FRAME => {
+            if data.len() < AUDIO_HEADER_LEN {
+                return Err(CoreError::InvalidPacket("truncated audio frame header"));
+            }
+            let header = AudioFrameHeader {
+                seq: u32::from_be_bytes(data[1..5].try_into().unwrap()),
+                sample_rate: u32::from_be_bytes(data[5..9].try_into().unwrap()),
+                channels: data[9],
+                encoding: AudioEncoding::try_from(data[10])?,
+            };
+            Ok(Packet::AudioFrame {
+                header,
+                payload: &data[AUDIO_HEADER_LEN..],
+            })
+        }
         _ => Err(CoreError::InvalidPacket("unknown packet magic byte")),
     }
 }
@@ -241,6 +298,21 @@ mod tests {
         match decode_packet(&ctrl).unwrap() {
             Packet::JsonControl(bytes) => assert_eq!(bytes, br#"{"type":"release_all_keys"}"#),
             _ => panic!("expected JsonControl"),
+        }
+
+        let audio_hdr = AudioFrameHeader {
+            seq: 12,
+            sample_rate: 48_000,
+            channels: 2,
+            encoding: AudioEncoding::Pcm16,
+        };
+        let audio_pkt = encode_audio_frame(&audio_hdr, &[1, 2, 3, 4]);
+        match decode_packet(&audio_pkt).unwrap() {
+            Packet::AudioFrame { header, payload } => {
+                assert_eq!(header, audio_hdr);
+                assert_eq!(payload, &[1, 2, 3, 4]);
+            }
+            _ => panic!("expected AudioFrame"),
         }
     }
 }

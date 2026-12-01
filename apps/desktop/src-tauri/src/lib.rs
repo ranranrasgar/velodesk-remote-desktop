@@ -1,9 +1,13 @@
+mod audio_loopback;
 mod config;
 mod elevation;
 mod fs_ops;
 mod lan_direct;
 
-use capture::{capture_display_jpeg, create_capturer, CaptureTick, DisplayDescriptor, TileDiffEncoder};
+use capture::{
+    capture_display_jpeg, create_capturer, current_cursor_css, CaptureTick, DisplayDescriptor,
+    TileDiffEncoder,
+};
 use config::{
     format_platform_label, load_chat_history, load_or_create_config, save_chat_history, save_config,
     AddressBookEntry, ChatMessageRecord, DeviceConfig, DeviceRecord, FullSettings, SessionLogEntry,
@@ -19,8 +23,8 @@ use lan_direct::{
     LanStatusSnapshot,
 };
 use remote_core::{
-    compute_challenge_proof, compute_salted_hash, format_device_id, generate_nonce,
-    generate_numeric_pin, generate_salt, normalize_device_id, split_video_frame,
+    compute_challenge_proof, compute_salted_hash, encode_json_control, format_device_id,
+    generate_nonce, generate_numeric_pin, generate_salt, normalize_device_id, split_video_frame,
     verify_challenge_proof, ControlMessage, DisplaySummary, Platform, QualityPreset,
     RemoteSystemAction, MAX_CHUNK_PAYLOAD,
 };
@@ -97,6 +101,7 @@ struct StreamRuntimeOptions {
 
 struct ActiveStreamHandle {
     stop_flag: Arc<AtomicBool>,
+    audio_enabled: Arc<AtomicBool>,
     options: Arc<Mutex<StreamRuntimeOptions>>,
     force_keyframe: Arc<AtomicBool>,
     mailbox: Arc<(Mutex<Option<(CaptureTick, StreamRuntimeOptions)>>, Condvar)>,
@@ -705,6 +710,7 @@ fn start_host_stream(
     stop_host_stream_inner(&state, &session_id, false);
 
     let stop_flag = Arc::new(AtomicBool::new(false));
+    let audio_enabled = Arc::new(AtomicBool::new(true));
     let force_keyframe = Arc::new(AtomicBool::new(true));
     let options = Arc::new(Mutex::new(StreamRuntimeOptions {
         monitor_index,
@@ -725,26 +731,47 @@ fn start_host_stream(
         session_id.clone(),
         ActiveStreamHandle {
             stop_flag: stop_flag.clone(),
+            audio_enabled: audio_enabled.clone(),
             options: options.clone(),
             force_keyframe: force_keyframe.clone(),
             mailbox: mailbox.clone(),
         },
     );
 
+    audio_loopback::spawn_system_audio_loopback(
+        &session_id,
+        stop_flag.clone(),
+        audio_enabled,
+        stream_tx.clone(),
+    );
+
     let cap_stop = stop_flag.clone();
     let cap_opts = options.clone();
     let cap_mailbox = mailbox.clone();
+    let cap_stream_tx = stream_tx.clone();
     std::thread::Builder::new()
         .name(format!("velodesk-capture-{session_id}"))
         .spawn(move || {
             let mut capturer = create_capturer();
             let mut last_idle_notify = Instant::now();
+            let mut last_cursor_css: Option<String> = None;
 
             while !cap_stop.load(Ordering::Relaxed) {
                 let tick_start = Instant::now();
                 let opts = cap_opts.lock().unwrap().clone();
                 let frame_interval =
                     Duration::from_millis((1000 / u64::from(opts.max_fps.max(1))).max(14));
+
+                if let Some(shape) = current_cursor_css() {
+                    if last_cursor_css.as_deref() != Some(shape.as_str()) {
+                        last_cursor_css = Some(shape.clone());
+                        if let Ok(json_bytes) =
+                            serde_json::to_vec(&ControlMessage::CursorShape { shape })
+                        {
+                            let _ = cap_stream_tx.try_send(encode_json_control(&json_bytes));
+                        }
+                    }
+                }
 
                 match capturer.capture_tick(opts.monitor_index) {
                     Ok(tick) => {
@@ -938,6 +965,13 @@ fn set_host_stream_options(
 fn request_host_keyframe(state: State<'_, AppRuntimeState>, session_id: String) {
     if let Some(handle) = state.streams.lock().unwrap().get(&session_id) {
         wake_host_keyframe(handle);
+    }
+}
+
+#[tauri::command]
+fn set_host_audio_enabled(state: State<'_, AppRuntimeState>, session_id: String, enabled: bool) {
+    if let Some(handle) = state.streams.lock().unwrap().get(&session_id) {
+        handle.audio_enabled.store(enabled, Ordering::Relaxed);
     }
 }
 
@@ -1563,6 +1597,7 @@ pub fn run() {
             append_chat_message,
             clear_chat_history,
             send_lan_chat_message,
+            set_host_audio_enabled,
         ])
         .run(tauri::generate_context!())
         .expect("error while running VeloDesk application");

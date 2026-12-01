@@ -23,8 +23,12 @@ import {
   Monitor,
   MoreHorizontal,
   MousePointer2,
+  Phone,
   Scissors,
   Shield,
+  Video,
+  Volume2,
+  VolumeX,
   Wifi,
   Zap,
   ZoomIn,
@@ -50,12 +54,18 @@ interface RemoteSessionViewProps {
   rttMs: number | null;
   transportRoute: TransportRoute;
   fps: number;
+  remoteCursor?: string;
+  hostAudioMuted?: boolean;
+  hasActiveCall?: boolean;
   fileProgress: string | null;
   chatMessages: ChatMessageRecord[];
   clipboardSnippets: ClipboardSnippet[];
   transferHistory: TransferLogEntry[];
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  onToggleHostAudio?: () => void;
+  onStartVoiceCall?: () => void;
+  onStartVideoCall?: () => void;
   onSendControl: (msg: ControlMessage) => void;
   onSendFile: (file: File) => void;
   onSendChatText: (text: string) => void;
@@ -105,12 +115,18 @@ export function RemoteSessionView({
   rttMs,
   transportRoute,
   fps,
+  remoteCursor = "default",
+  hostAudioMuted = false,
+  hasActiveCall = false,
   fileProgress,
   chatMessages,
   clipboardSnippets,
   transferHistory,
   isFullscreen,
   onToggleFullscreen,
+  onToggleHostAudio,
+  onStartVoiceCall,
+  onStartVideoCall,
   onSendControl,
   onSendFile,
   onSendChatText,
@@ -681,6 +697,53 @@ export function RemoteSessionView({
               <span>Copy Text</span>
             </button>
 
+            {onToggleHostAudio && (
+              <button
+                onClick={onToggleHostAudio}
+                className={`inline-flex flex-col items-center gap-0.5 rounded-xl border px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                  !hostAudioMuted
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+                title={
+                  hostAudioMuted
+                    ? "Suara perangkat remote dibisukan (klik untuk dengar)"
+                    : "Suara dari perangkat remote aktif (klik untuk bisukan)"
+                }
+              >
+                {hostAudioMuted ? (
+                  <VolumeX className="h-3.5 w-3.5" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5" />
+                )}
+                <span>{hostAudioMuted ? "Suara Off" : "Suara"}</span>
+              </button>
+            )}
+
+            {onStartVoiceCall && (
+              <button
+                onClick={onStartVoiceCall}
+                disabled={hasActiveCall}
+                className="inline-flex flex-col items-center gap-0.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                title="Mulai Panggilan Suara (Opsional)"
+              >
+                <Phone className="h-3.5 w-3.5 text-[#163A70]" />
+                <span>Telepon</span>
+              </button>
+            )}
+
+            {onStartVideoCall && (
+              <button
+                onClick={onStartVideoCall}
+                disabled={hasActiveCall}
+                className="inline-flex flex-col items-center gap-0.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                title="Mulai Video Call (Opsional)"
+              >
+                <Video className="h-3.5 w-3.5 text-[#163A70]" />
+                <span>Video Call</span>
+              </button>
+            )}
+
             <button
               onClick={onToggleFullscreen}
               className="inline-flex flex-col items-center gap-0.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
@@ -965,7 +1028,11 @@ export function RemoteSessionView({
             <canvas
               ref={canvasRef}
               tabIndex={0}
-              style={{ ...zoomedStyle, touchAction: "none" }}
+              style={{
+                ...zoomedStyle,
+                touchAction: "none",
+                cursor: controlEnabled ? remoteCursor : "default",
+              }}
               onContextMenu={(e) => e.preventDefault()}
               onPointerMove={handlePointerMove}
               onPointerDown={(e) => handlePointerButton(e, true)}
@@ -986,7 +1053,7 @@ export function RemoteSessionView({
                     ? "h-full w-full object-contain"
                     : "max-h-full max-w-full object-contain"
                   : "shrink-0"
-              } cursor-default outline-none`}
+              } outline-none`}
             />
           </div>
         </div>

@@ -81,6 +81,19 @@ pub fn create_stub_capturer() -> Box<dyn ScreenCapturer> {
     Box::new(stub::StubCapturer::new())
 }
 
+/// Returns the current host OS cursor as a CSS cursor value (e.g. `"ns-resize"` or
+/// `"url(data:image/png;base64,...) x y, auto"`), if detectable on this platform.
+pub fn current_cursor_css() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::current_cursor_css()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
 /// Captures a single high-quality full-frame JPEG snapshot of the specified monitor.
 pub fn capture_display_jpeg(display_index: usize) -> Result<(u32, u32, Vec<u8>), CaptureError> {
     let mut cap = create_capturer();

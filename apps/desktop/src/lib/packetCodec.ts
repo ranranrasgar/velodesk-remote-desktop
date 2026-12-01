@@ -3,9 +3,11 @@ import type { ControlMessage } from "./types";
 export const MAGIC_VIDEO_CHUNK = 0x01;
 export const MAGIC_FILE_CHUNK = 0x02;
 export const MAGIC_JSON_CONTROL = 0x03;
+export const MAGIC_AUDIO_FRAME = 0x04;
 
 const VIDEO_HEADER_LEN = 19;
 const FILE_HEADER_LEN = 25;
+const AUDIO_HEADER_LEN = 11;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -24,6 +26,14 @@ export interface AssembledFrame {
 export interface DecodedFileChunk {
   fileIdHex: string;
   offset: number;
+  payload: Uint8Array;
+}
+
+export interface AudioFramePacket {
+  seq: number;
+  sampleRate: number;
+  channels: number;
+  encoding: number;
   payload: Uint8Array;
 }
 
@@ -48,6 +58,10 @@ export type DecodedPacket =
   | {
       kind: "control";
       message: ControlMessage;
+    }
+  | {
+      kind: "audio_frame";
+      audio: AudioFramePacket;
     };
 
 export function encodeJsonControl(msg: ControlMessage): Uint8Array {
@@ -129,6 +143,20 @@ export function decodePacket(data: Uint8Array): DecodedPacket | null {
     } catch {
       return null;
     }
+  }
+  if (magic === MAGIC_AUDIO_FRAME) {
+    if (data.length < AUDIO_HEADER_LEN) return null;
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    return {
+      kind: "audio_frame",
+      audio: {
+        seq: view.getUint32(1, false),
+        sampleRate: view.getUint32(5, false),
+        channels: data[9],
+        encoding: data[10],
+        payload: data.subarray(AUDIO_HEADER_LEN),
+      },
+    };
   }
   return null;
 }
