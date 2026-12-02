@@ -1,11 +1,11 @@
-FROM rust:1.85-bookworm AS builder
+FROM rust:1-bookworm AS builder
 WORKDIR /app
 COPY Cargo.toml Cargo.lock* ./
 COPY crates ./crates
 COPY apps/signaling-server ./apps/signaling-server
 # Exclude desktop app from workspace manifest when building standalone signaling server
 RUN sed -i '/"apps\/desktop\/src-tauri"/d' Cargo.toml \
- && cargo build --release -p signaling-server
+ && CARGO_BUILD_JOBS=2 cargo build --release -p signaling-server
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y ca-certificates curl && rm -rf /var/lib/apt/lists/*
