@@ -6,7 +6,7 @@ on:
       signaling_url:
         description: "Default Signaling WebSocket URL baked into installers"
         required: false
-        default: "ws://76.13.195.167:8787/ws"
+        default: "wss://velodesk.demoprogram.cloud/ws"
   push:
     tags:
       - "v*"
