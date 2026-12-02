@@ -2,14 +2,29 @@
 
 ## Status Terakhir
 - **Branch aktif:** `main`
-- **Commit terakhir:** `358c44c` (*infra: add isolated Docker signaling+coturn stack for VPS 76.13.195.167*)
-- **Status push:** Akan di-push ke `origin/main` bersama update HANDOFF ini.
+- **Commit terakhir:** `73734e1` (*chore: set default signaling URL to wss://velodesk.demoprogram.cloud/ws*)
+- **Status VPS (`76.13.195.167`):**
+  - Stack Docker terisolasi (`velodesk-signaling` + `velodesk-coturn`) sudah aktif dan sehat di `/opt/velodesk`.
+  - Reverse proxy Nginx terisolasi + SSL Let's Encrypt aktif di `https://velodesk.demoprogram.cloud` (`wss://velodesk.demoprogram.cloud/ws`), lolos verifikasi eksternal (`/health`, `/api/ice-servers`, dan WebSocket `register` → `registered`).
 - **Tugas berikutnya:**
-  1. Deploy stack Docker di VPS `76.13.195.167` (di folder terpisah `/opt/velodesk`, tanpa mengganggu aplikasi lain yang sudah berjalan).
-  2. Buka port firewall VPS (`8787/tcp`, `3478/tcp`, `3478/udp`, `5349/tcp`, `49152:49252/udp`).
-  3. Tes koneksi beda jaringan internet dari aplikasi desktop (ubah URL di **Pengaturan → Koneksi** ke `ws://76.13.195.167:8787/ws` pada binary saat ini, atau rebuild installer baru via GitHub Actions).
+  1. Di aplikasi VeloDesk yang sudah terpasang saat ini, ubah URL Signaling di **Pengaturan → Koneksi** ke `wss://velodesk.demoprogram.cloud/ws` dan uji koneksi beda jaringan/hotspot.
+  2. (Opsional) Trigger GitHub Actions `Build VeloDesk Installers` agar installer `.exe`/`.msi`/`.dmg` baru langsung memiliki default `wss://velodesk.demoprogram.cloud/ws`.
+  3. (Opsional) Jika ingin jalur WebRTC TURN (selain STUN + WSS Relay), buka port `3478` (TCP/UDP), `5349` (TCP), dan `49152-49252` (UDP) di Firewall Panel VPS.
 
 ## Riwayat Perubahan
+
+### 2026-12-02 — `73734e1` `chore: set default signaling URL to wss://velodesk.demoprogram.cloud/ws`
+- **Apa & Mengapa:** Infrastruktur VPS `76.13.195.167` sudah aktif via Docker (`/opt/velodesk`) dan diekspos aman lewat subdomain `velodesk.demoprogram.cloud` (Nginx reverse proxy terpisah + SSL Let's Encrypt di port `443`). Default URL di desktop & workflow build diperbarui dari `ws://76.13.195.167:8787/ws` ke `wss://velodesk.demoprogram.cloud/ws` agar terenkripsi TLS dan tidak terblokir firewall Wi-Fi/provider.
+- **File utama yang disentuh:**
+  - `apps/desktop/src-tauri/src/config.rs` — Default fallback `signaling_url` → `wss://velodesk.demoprogram.cloud/ws`.
+  - `.github/workflows/build-installers.yml` — Default input `signaling_url` → `wss://velodesk.demoprogram.cloud/ws`.
+- **Perubahan di VPS (di luar git):**
+  - Pasang `docker.io` + `docker-compose-v2`, jalankan stack `/opt/velodesk/infra/coturn/docker-compose.yml` (`velodesk-signaling` + `velodesk-coturn`, network `velodesk-net`).
+  - Tambah vhost terisolasi `/etc/nginx/sites-available/velodesk.demoprogram.cloud` + sertifikat SSL Certbot (auto-renew aktif).
+
+### 2026-12-02 — `59098e4` `fix(infra): upgrade signaling Dockerfile builder to rust:1-bookworm`
+- **Apa & Mengapa:** `uuid@1.29.3` membutuhkan `rustc >= 1.89.0`, sedangkan image sebelumnya `rust:1.85-bookworm`. Diubah ke `rust:1-bookworm` dengan `CARGO_BUILD_JOBS=2` agar hemat RAM di VPS bersama.
+- **File utama yang disentuh:** `infra/coturn/Dockerfile.signaling`.
 
 ### 2026-12-02 — `358c44c` `infra: add isolated Docker signaling+coturn stack for VPS 76.13.195.167`
 - **Apa & Mengapa:** Sebelumnya VeloDesk hanya lancar di 1 Wi-Fi/LAN karena `signaling_url` default masih `ws://127.0.0.1:8787/ws` dan belum ada stack signaling/TURN publik yang aktif. Disiapkan infrastruktur Docker terisolasi khusus VeloDesk agar aman dijalankan di VPS bersama (`76.13.195.167`) tanpa mengganggu aplikasi lain.
