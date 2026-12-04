@@ -6,14 +6,14 @@
 - **Status VPS (`76.13.195.167`):**
   - Stack Docker terisolasi (`velodesk-signaling` + `velodesk-coturn`) aktif dan sehat di `/opt/velodesk`.
   - Reverse proxy Nginx terisolasi + SSL Let's Encrypt aktif di `https://velodesk.demoprogram.cloud` (`wss://velodesk.demoprogram.cloud/ws`), lolos verifikasi E2E dua peer (`/health` 200, `/api/ice-servers` 200, WebSocket `register` → `registered`, `connect_request`, dan `relay_envelope`).
-  - **Port TURN (`3478` TCP/UDP & `5349` TCP):** masih terblokir (timeout dari eksternal) di Firewall Panel VPS — jalur STUN + WSS Relay tetap berjalan normal, namun untuk WebRTC TURN penuh perlu membuka port di panel firewall penyedia VPS.
+  - **Port TURN (`3478` TCP/UDP & `49152-49252` UDP):** sudah dibuka di Firewall Panel VPS KVM 2 dan terverifikasi aktif dari eksternal (`TCP 3478` connected, `UDP 3478` merespons STUN Binding Success `0x101`). Port `5349` (TURNS/TLS) belum dikonfigurasi sertifikat di `turnserver.conf`, sedangkan aplikasi menggunakan `turn:76.13.195.167:3478`.
 - **Status Aplikasi & Build:**
-  - Konfigurasi lokal (`%APPDATA%\velodesk\device.json`) sudah menggunakan `wss://velodesk.demoprogram.cloud/ws`.
+  - Konfigurasi lokal (`%APPDATA%\velodesk\device.json`) sudah menggunakan `wss://velodesk.demoprogram.cloud/ws` dan terpantau online (`online_devices: 1`).
   - Binary release lokal (`target/release/velodesk-desktop.exe`) terverifikasi mengandung `wss://velodesk.demoprogram.cloud/ws`, sudah di-commit & push (`081aff4`).
-  - GitHub Actions `Build VeloDesk Installers` sudah dipicu: https://github.com/ranranrasgar/velodesk-remote-desktop/actions/runs/47316800943
+  - GitHub Actions `Build VeloDesk Installers` (#47316800943) gagal start karena akun GitHub terkunci masalah billing (`account is locked due to a billing issue`). Installer Windows terbaru tetap tersedia dari hasil build lokal.
 - **Tugas berikutnya:**
-  1. Uji remote desktop langsung antar 2 perangkat berbeda jaringan/hotspot menggunakan installer terbaru (atau dari artifact GitHub Actions setelah build selesai).
-  2. (Opsional) Buka port `3478` (TCP/UDP), `5349` (TCP), dan `49152-49252` (UDP) di Firewall Panel penyedia VPS `76.13.195.167` agar jalur WebRTC TURN aktif penuh.
+  1. Uji remote desktop langsung antar 2 perangkat berbeda jaringan/hotspot menggunakan installer terbaru.
+  2. (Opsional) Selesaikan status billing akun GitHub jika ingin membangun installer macOS (`.dmg`) via GitHub Actions.
 
 ## Riwayat Perubahan
 
