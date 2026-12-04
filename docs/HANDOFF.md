@@ -2,16 +2,24 @@
 
 ## Status Terakhir
 - **Branch aktif:** `main`
-- **Commit terakhir:** `73734e1` (*chore: set default signaling URL to wss://velodesk.demoprogram.cloud/ws*)
+- **Commit terakhir:** `081aff4` (*build: update Windows release binary, installers, and dist with WSS signaling URL*)
 - **Status VPS (`76.13.195.167`):**
-  - Stack Docker terisolasi (`velodesk-signaling` + `velodesk-coturn`) sudah aktif dan sehat di `/opt/velodesk`.
-  - Reverse proxy Nginx terisolasi + SSL Let's Encrypt aktif di `https://velodesk.demoprogram.cloud` (`wss://velodesk.demoprogram.cloud/ws`), lolos verifikasi eksternal (`/health`, `/api/ice-servers`, dan WebSocket `register` → `registered`).
+  - Stack Docker terisolasi (`velodesk-signaling` + `velodesk-coturn`) aktif dan sehat di `/opt/velodesk`.
+  - Reverse proxy Nginx terisolasi + SSL Let's Encrypt aktif di `https://velodesk.demoprogram.cloud` (`wss://velodesk.demoprogram.cloud/ws`), lolos verifikasi E2E dua peer (`/health` 200, `/api/ice-servers` 200, WebSocket `register` → `registered`, `connect_request`, dan `relay_envelope`).
+  - **Port TURN (`3478` TCP/UDP & `5349` TCP):** masih terblokir (timeout dari eksternal) di Firewall Panel VPS — jalur STUN + WSS Relay tetap berjalan normal, namun untuk WebRTC TURN penuh perlu membuka port di panel firewall penyedia VPS.
+- **Status Aplikasi & Build:**
+  - Konfigurasi lokal (`%APPDATA%\velodesk\device.json`) sudah menggunakan `wss://velodesk.demoprogram.cloud/ws`.
+  - Binary release lokal (`target/release/velodesk-desktop.exe`) terverifikasi mengandung `wss://velodesk.demoprogram.cloud/ws`, sudah di-commit & push (`081aff4`).
+  - GitHub Actions `Build VeloDesk Installers` sudah dipicu: https://github.com/ranranrasgar/velodesk-remote-desktop/actions/runs/47316800943
 - **Tugas berikutnya:**
-  1. Di aplikasi VeloDesk yang sudah terpasang saat ini, ubah URL Signaling di **Pengaturan → Koneksi** ke `wss://velodesk.demoprogram.cloud/ws` dan uji koneksi beda jaringan/hotspot.
-  2. (Opsional) Trigger GitHub Actions `Build VeloDesk Installers` agar installer `.exe`/`.msi`/`.dmg` baru langsung memiliki default `wss://velodesk.demoprogram.cloud/ws`.
-  3. (Opsional) Jika ingin jalur WebRTC TURN (selain STUN + WSS Relay), buka port `3478` (TCP/UDP), `5349` (TCP), dan `49152-49252` (UDP) di Firewall Panel VPS.
+  1. Uji remote desktop langsung antar 2 perangkat berbeda jaringan/hotspot menggunakan installer terbaru (atau dari artifact GitHub Actions setelah build selesai).
+  2. (Opsional) Buka port `3478` (TCP/UDP), `5349` (TCP), dan `49152-49252` (UDP) di Firewall Panel penyedia VPS `76.13.195.167` agar jalur WebRTC TURN aktif penuh.
 
 ## Riwayat Perubahan
+
+### 2026-12-04 — `081aff4` `build: update Windows release binary, installers, and dist with WSS signaling URL`
+- **Apa & Mengapa:** Verifikasi E2E server signaling `wss://velodesk.demoprogram.cloud/ws` (health, ice-servers, dua-peer `register`, `connect_request`, `relay_envelope`) lolos. Binary lokal terverifikasi membawa URL WSS baru, di-commit & push ke `main`, lalu workflow GitHub Actions `Build VeloDesk Installers` dipicu (run `#47316800943`). Probe port TURN `76.13.195.167` (`3478` TCP/UDP, `5349` TCP) menunjukkan timeout sehingga pembukaan port di Firewall Panel penyedia VPS masih diperlukan bila ingin TURN aktif.
+- **File utama yang disentuh:** `apps/desktop/dist/*`, `apps/desktop/package-lock.json`, `target/release/velodesk-desktop.exe`, `target/release/bundle/msi/VeloDesk_0.1.0_x64_en-US.msi`, `target/release/bundle/nsis/VeloDesk_0.1.0_x64-setup.exe`, `docs/HANDOFF.md`.
 
 ### 2026-12-02 — `73734e1` `chore: set default signaling URL to wss://velodesk.demoprogram.cloud/ws`
 - **Apa & Mengapa:** Infrastruktur VPS `76.13.195.167` sudah aktif via Docker (`/opt/velodesk`) dan diekspos aman lewat subdomain `velodesk.demoprogram.cloud` (Nginx reverse proxy terpisah + SSL Let's Encrypt di port `443`). Default URL di desktop & workflow build diperbarui dari `ws://76.13.195.167:8787/ws` ke `wss://velodesk.demoprogram.cloud/ws` agar terenkripsi TLS dan tidak terblokir firewall Wi-Fi/provider.
