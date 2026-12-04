@@ -569,11 +569,12 @@ export function App() {
       });
 
       const raw = new Uint8Array(payload.bytes);
-      const chunkSize = 32 * 1024;
+      const chunkSize = 16 * 1024;
       let offset = 0;
       let sentSinceYield = 0;
 
       while (offset < raw.length) {
+        await transport.waitForBulkBuffer();
         const end = Math.min(raw.length, offset + chunkSize);
         const slice = raw.subarray(offset, end);
         transport.sendBinaryPacket(encodeFileChunk(fileIdBytes, offset, slice));
@@ -581,7 +582,7 @@ export function App() {
         sentSinceYield += chunkSize;
         if (sentSinceYield >= 128 * 1024) {
           sentSinceYield = 0;
-          await new Promise((r) => window.setTimeout(r, 4));
+          await new Promise((r) => window.setTimeout(r, 2));
         }
       }
 
@@ -1352,33 +1353,48 @@ export function App() {
                     const computedFps = counter.count;
                     counter.count = 0;
                     counter.windowStart = now;
-                    setOutgoingSessions((prev) =>
-                      prev.map((s) =>
-                        s.sessionId === msg.session_id
-                          ? { ...s, fps: computedFps }
-                          : s
-                      )
-                    );
+                    setOutgoingSessions((prev) => {
+                      let changed = false;
+                      const next = prev.map((s) => {
+                        if (s.sessionId === msg.session_id && s.fps !== computedFps) {
+                          changed = true;
+                          return { ...s, fps: computedFps };
+                        }
+                        return s;
+                      });
+                      return changed ? next : prev;
+                    });
                   }
                 }
               },
               onRouteChange: (route) => {
-                setOutgoingSessions((prev) =>
-                  prev.map((s) =>
-                    s.sessionId === msg.session_id
-                      ? { ...s, transportRoute: route }
-                      : s
-                  )
-                );
+                setOutgoingSessions((prev) => {
+                  let changed = false;
+                  const next = prev.map((s) => {
+                    if (s.sessionId === msg.session_id && s.transportRoute !== route) {
+                      changed = true;
+                      return { ...s, transportRoute: route };
+                    }
+                    return s;
+                  });
+                  return changed ? next : prev;
+                });
               },
               onStats: (st) => {
-                setOutgoingSessions((prev) =>
-                  prev.map((s) =>
-                    s.sessionId === msg.session_id
-                      ? { ...s, rttMs: st.rttMs, transportRoute: st.route }
-                      : s
-                  )
-                );
+                setOutgoingSessions((prev) => {
+                  let changed = false;
+                  const next = prev.map((s) => {
+                    if (
+                      s.sessionId === msg.session_id &&
+                      (s.rttMs !== st.rttMs || s.transportRoute !== st.route)
+                    ) {
+                      changed = true;
+                      return { ...s, rttMs: st.rttMs, transportRoute: st.route };
+                    }
+                    return s;
+                  });
+                  return changed ? next : prev;
+                });
               },
               onFileChunk: (chunk) => {
                 const chatAtt = pendingChatAttachViewerRef.current.get(
@@ -2260,6 +2276,7 @@ export function App() {
           continue;
         }
 
+        await transport.waitForBulkBuffer();
         const end = Math.min(raw.length, offset + chunkSize);
         transport.sendBinaryPacket(
           encodeFileChunk(fileIdBytes, offset, raw.subarray(offset, end))
@@ -2267,7 +2284,7 @@ export function App() {
         offset = end;
         sentSinceUpdate += chunkSize;
 
-        if (sentSinceUpdate >= 96 * 1024 || offset >= raw.length) {
+        if (sentSinceUpdate >= 128 * 1024 || offset >= raw.length) {
           sentSinceUpdate = 0;
           const elapsed = Math.max(0.1, (Date.now() - startedAt) / 1000);
           const speedBps = Math.round(offset / elapsed);
@@ -2278,7 +2295,7 @@ export function App() {
                 : q
             )
           );
-          await new Promise((r) => window.setTimeout(r, 4));
+          await new Promise((r) => window.setTimeout(r, 2));
         }
       }
 
@@ -2398,7 +2415,9 @@ export function App() {
     });
 
     const chunkSize = 16 * 1024;
+    let lastPct = -1;
     for (let offset = 0; offset < buffer.length; offset += chunkSize) {
+      await transport.waitForBulkBuffer();
       const slice = buffer.subarray(
         offset,
         Math.min(buffer.length, offset + chunkSize)
@@ -2408,9 +2427,12 @@ export function App() {
         100,
         Math.round(((offset + slice.length) / buffer.length) * 100)
       );
-      setFileProgress(`Mengirim ${file.name} (${pct}%)...`);
+      if (pct !== lastPct && (pct === 100 || pct - lastPct >= 2)) {
+        lastPct = pct;
+        setFileProgress(`Mengirim ${file.name} (${pct}%)...`);
+      }
       if (offset % (chunkSize * 8) === 0) {
-        await new Promise((r) => window.setTimeout(r, 5));
+        await new Promise((r) => window.setTimeout(r, 2));
       }
     }
     transport.sendControl({ type: "file_complete", file_id: fileId, sha256: "" });
@@ -2545,14 +2567,15 @@ export function App() {
         name: opts.fileName,
         size: opts.bytes.length,
       });
-      const chunkSize = 32 * 1024;
+      const chunkSize = 16 * 1024;
       for (let off = 0; off < opts.bytes.length; off += chunkSize) {
+        await p2p.waitForBulkBuffer();
         const end = Math.min(opts.bytes.length, off + chunkSize);
         p2p.sendBinaryPacket(
           encodeFileChunk(idBytes, off, opts.bytes.subarray(off, end))
         );
-        if (off % (chunkSize * 4) === 0) {
-          await new Promise((r) => window.setTimeout(r, 4));
+        if (off % (chunkSize * 8) === 0) {
+          await new Promise((r) => window.setTimeout(r, 2));
         }
       }
       p2p.sendControl({ type: "file_complete", file_id: fileId, sha256: "" });

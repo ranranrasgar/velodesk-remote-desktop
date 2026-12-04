@@ -754,6 +754,7 @@ fn start_host_stream(
         .spawn(move || {
             let mut capturer = create_capturer();
             let mut last_idle_notify = Instant::now();
+            let mut last_cursor_poll = Instant::now() - Duration::from_millis(100);
             let mut last_cursor_css: Option<String> = None;
 
             while !cap_stop.load(Ordering::Relaxed) {
@@ -762,13 +763,16 @@ fn start_host_stream(
                 let frame_interval =
                     Duration::from_millis((1000 / u64::from(opts.max_fps.max(1))).max(14));
 
-                if let Some(shape) = current_cursor_css() {
-                    if last_cursor_css.as_deref() != Some(shape.as_str()) {
-                        last_cursor_css = Some(shape.clone());
-                        if let Ok(json_bytes) =
-                            serde_json::to_vec(&ControlMessage::CursorShape { shape })
-                        {
-                            let _ = cap_stream_tx.try_send(encode_json_control(&json_bytes));
+                if last_cursor_poll.elapsed() >= Duration::from_millis(50) {
+                    last_cursor_poll = Instant::now();
+                    if let Some(shape) = current_cursor_css() {
+                        if last_cursor_css.as_deref() != Some(shape.as_str()) {
+                            last_cursor_css = Some(shape.clone());
+                            if let Ok(json_bytes) =
+                                serde_json::to_vec(&ControlMessage::CursorShape { shape })
+                            {
+                                let _ = cap_stream_tx.try_send(encode_json_control(&json_bytes));
+                            }
                         }
                     }
                 }
@@ -863,6 +867,10 @@ fn start_host_stream(
                             return;
                         }
                         if stream_tx.capacity() < chunks.len() {
+                            if region.encoding == remote_core::FrameEncoding::Jpeg {
+                                // Ensure a dropped full keyframe is immediately retried on the next tick.
+                                encoder.force_keyframe();
+                            }
                             continue;
                         }
                         for chunk in chunks {

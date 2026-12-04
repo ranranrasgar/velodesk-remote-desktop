@@ -3,6 +3,7 @@ import {
   encodeJsonControl,
   FrameAssembler,
   MAGIC_AUDIO_FRAME,
+  MAGIC_FILE_CHUNK,
   MAGIC_VIDEO_CHUNK,
   type AssembledFrame,
   type AudioFramePacket,
@@ -40,6 +41,7 @@ export class PeerTransport {
 
   private pc: RTCPeerConnection;
   private ctrlDc: RTCDataChannel | null = null;
+  private bulkDc: RTCDataChannel | null = null;
   private videoDc: RTCDataChannel | null = null;
   private signaling: SignalingClient;
   private callbacks: TransportCallbacks;
@@ -117,19 +119,26 @@ export class PeerTransport {
     };
 
     if (this.role === "viewer") {
+      // Dedicated control channel for instant mouse/keyboard/chat/clipboard (never blocked by keyframes or files).
       this.ctrlDc = this.pc.createDataChannel("velodesk-ctrl", { ordered: true });
-      // Unordered + 0 retransmits avoids SCTP head-of-line blocking for low-latency video.
+      // Dedicated reliable bulk channel for multi-chunk keyframes and file transfers.
+      this.bulkDc = this.pc.createDataChannel("velodesk-bulk", { ordered: true });
+      // Unordered + 0 retransmits avoids SCTP head-of-line blocking for low-latency dirty tiles & audio.
       this.videoDc = this.pc.createDataChannel("velodesk-video", {
         ordered: false,
         maxRetransmits: 0,
       });
       this.wireCtrlChannel(this.ctrlDc);
+      this.wireBulkChannel(this.bulkDc);
       this.wireVideoChannel(this.videoDc);
     } else {
       this.pc.ondatachannel = (ev) => {
         if (ev.channel.label === "velodesk-ctrl") {
           this.ctrlDc = ev.channel;
           this.wireCtrlChannel(ev.channel);
+        } else if (ev.channel.label === "velodesk-bulk") {
+          this.bulkDc = ev.channel;
+          this.wireBulkChannel(ev.channel);
         } else if (ev.channel.label === "velodesk-video") {
           this.videoDc = ev.channel;
           this.wireVideoChannel(ev.channel);
@@ -197,6 +206,15 @@ export class PeerTransport {
     };
     dc.onclose = () => {
       if (!this.closed) this.activateRelayFallback();
+    };
+  }
+
+  private wireBulkChannel(dc: RTCDataChannel) {
+    dc.binaryType = "arraybuffer";
+    dc.onmessage = (ev) => {
+      if (ev.data instanceof ArrayBuffer) {
+        this.handleIncomingBinary(new Uint8Array(ev.data));
+      }
     };
   }
 
@@ -306,8 +324,30 @@ export class PeerTransport {
     return false;
   }
 
+  /** Backpressure helper for file transfers so large uploads never saturate SCTP/WS buffers or stall input. */
+  async waitForBulkBuffer(maxBuffered = 512 * 1024): Promise<void> {
+    if (this.closed) return;
+    const getBuffered = () => {
+      const dc =
+        this.bulkDc?.readyState === "open"
+          ? this.bulkDc
+          : this.ctrlDc?.readyState === "open"
+          ? this.ctrlDc
+          : null;
+      if (dc) return dc.bufferedAmount;
+      if (this.relayEnabled) return this.signaling.getBufferedAmount();
+      return 0;
+    };
+    let spins = 0;
+    while (!this.closed && getBuffered() > maxBuffered && spins < 250) {
+      spins += 1;
+      await new Promise((r) => window.setTimeout(r, 12));
+    }
+  }
+
   sendBinaryPacket(packet: Uint8Array): boolean {
     const isVideo = packet.length > 0 && packet[0] === MAGIC_VIDEO_CHUNK;
+    const isFile = packet.length > 0 && packet[0] === MAGIC_FILE_CHUNK;
     const isAudio = packet.length > 0 && packet[0] === MAGIC_AUDIO_FRAME;
     let videoMeta: { frameId: number; chunkIdx: number; encoding: number } | null =
       null;
@@ -319,15 +359,18 @@ export class PeerTransport {
         encoding: packet[10],
       };
     }
-    // Route full keyframes (encoding === 0) over the reliable ordered control channel
-    // so multi-chunk keyframes are never silently lost over TURN / lossy links, while
-    // keeping small dirty tiles and audio on the unordered low-latency video channel.
+    // Route full keyframes (encoding === 0) and file chunks over the dedicated reliable bulk channel
+    // (falling back to ctrlDc for older peers), keeping ctrlDc instant for mouse/keyboard and
+    // videoDc low-latency for dirty tiles & live audio.
     const isKeyframe = videoMeta !== null && videoMeta.encoding === 0;
-    const dc = isKeyframe
-      ? this.ctrlDc
-      : isVideo || isAudio
-      ? this.videoDc
-      : this.ctrlDc;
+    const reliableBulkDc =
+      this.bulkDc?.readyState === "open" ? this.bulkDc : this.ctrlDc;
+    const dc =
+      isKeyframe || isFile
+        ? reliableBulkDc
+        : isVideo || isAudio
+        ? this.videoDc
+        : this.ctrlDc;
 
     const shouldBackpressureDrop = (bufferedAmount: number): boolean => {
       if (isAudio) {
@@ -442,6 +485,7 @@ export class PeerTransport {
     this.unsubRelay();
     this.assembler.reset();
     this.ctrlDc?.close();
+    this.bulkDc?.close();
     this.videoDc?.close();
     this.pc.close();
   }

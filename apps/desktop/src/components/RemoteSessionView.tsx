@@ -197,6 +197,7 @@ export function RemoteSessionView({
   const pressedButtonsRef = useRef<Set<number>>(new Set());
   const lastClientPosRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const lastSentMoveRef = useRef<{ x: number; y: number } | null>(null);
+  const lastMoveSentAtRef = useRef<number>(0);
 
   // Zero-rerender GPU-accelerated canvas pipeline (keyed strictly by session.sessionId so parent updates never reset the canvas!)
   useEffect(() => {
@@ -332,7 +333,7 @@ export function RemoteSessionView({
       if (frame.encoding === 0) {
         pendingQueueRef.current = [frame];
       } else {
-        if (pendingQueueRef.current.length >= 24) {
+        if (pendingQueueRef.current.length >= 32) {
           // If dirty tile queue builds up (e.g. slow link), drop backlog & request fresh keyframe
           pendingQueueRef.current = [];
           reqKfThrottled();
@@ -467,6 +468,14 @@ export function RemoteSessionView({
   const handlePointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!controlEnabled) return;
     const pt = toNormalizedCoords(e);
+    const prev = lastSentMoveRef.current;
+    if (
+      prev &&
+      Math.abs(prev.x - pt.x) < 0.0005 &&
+      Math.abs(prev.y - pt.y) < 0.0005
+    ) {
+      return;
+    }
     lastClientPosRef.current = pt;
     pendingMouseRef.current = pt;
     if (mouseRafRef.current !== null) return;
@@ -474,7 +483,27 @@ export function RemoteSessionView({
       mouseRafRef.current = null;
       const nextPt = pendingMouseRef.current;
       if (!nextPt) return;
+      const now = performance.now();
+      if (now - lastMoveSentAtRef.current < 18) {
+        // Reschedule once to cap mouse_move stream at ~55Hz without losing final resting position
+        mouseRafRef.current = window.requestAnimationFrame(() => {
+          mouseRafRef.current = null;
+          const finalPt = pendingMouseRef.current;
+          if (!finalPt) return;
+          pendingMouseRef.current = null;
+          lastMoveSentAtRef.current = performance.now();
+          lastSentMoveRef.current = finalPt;
+          onSendControl({
+            type: "mouse_move",
+            x_norm: finalPt.x,
+            y_norm: finalPt.y,
+            monitor_index: session.activeMonitor,
+          });
+        });
+        return;
+      }
       pendingMouseRef.current = null;
+      lastMoveSentAtRef.current = now;
       lastSentMoveRef.current = nextPt;
       onSendControl({
         type: "mouse_move",

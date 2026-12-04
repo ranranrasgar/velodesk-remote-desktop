@@ -293,7 +293,7 @@ impl Default for DeviceConfig {
             device_name: host_name,
             signaling_url: default_sig,
             quality_preset: QualityPreset::Balanced,
-            max_fps: 60,
+            max_fps: 30,
             unattended_salt: None,
             unattended_hash: None,
             address_book: Vec::new(),
