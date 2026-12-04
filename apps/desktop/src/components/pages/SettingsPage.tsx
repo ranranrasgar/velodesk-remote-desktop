@@ -99,48 +99,56 @@ export function SettingsPage({
 
   const subMenu: {
     id: SettingsSection;
+    tabLabel: string;
     title: string;
     subtitle: string;
     icon: typeof User;
   }[] = [
     {
       id: "account",
+      tabLabel: "Akun",
       title: "Akun",
       subtitle: "Profil, identitas, dan lisensi",
       icon: User,
     },
     {
       id: "security",
+      tabLabel: "Keamanan",
       title: "Keamanan",
       subtitle: "PIN, kata sandi, & sesi",
       icon: Shield,
     },
     {
       id: "notifications",
+      tabLabel: "Notifikasi",
       title: "Notifikasi",
       subtitle: "Pemberitahuan sistem & aktivitas",
       icon: Bell,
     },
     {
       id: "connection",
+      tabLabel: "Koneksi",
       title: "Preferensi Koneksi",
       subtitle: "Kualitas, performa, dan jaringan",
       icon: Wifi,
     },
     {
       id: "file_transfer",
+      tabLabel: "Transfer File",
       title: "Preferensi Transfer File",
       subtitle: "Lokasi, batas ukuran, & izin",
       icon: FolderOpen,
     },
     {
       id: "permissions",
+      tabLabel: "Izin Akses",
       title: "Izin Akses",
       subtitle: "Atur hak akses perangkat & file",
       icon: Lock,
     },
     {
       id: "team",
+      tabLabel: "Tim",
       title: "Manajemen Tim",
       subtitle: "Anggota, peran, dan grup",
       icon: Users,
@@ -176,45 +184,43 @@ export function SettingsPage({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-      {/* Left Settings Menu */}
-      <aside className="rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-xs xl:col-span-3">
-        <div className="mb-2.5 px-2 text-xs font-bold text-[#0F274A]">
-          Pengaturan & Administrasi
-        </div>
-        <div className="space-y-1">
-          {subMenu.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setSection(item.id)}
-                className={`flex w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors ${
-                  active
-                    ? "bg-[#EEF4FF] text-[#0F274A] ring-1 ring-blue-200"
-                    : "text-slate-600 hover:bg-slate-50"
+    <div className="space-y-4">
+      {/* Horizontal Settings Tabs */}
+      <nav
+        role="tablist"
+        aria-label="Pengaturan & Administrasi"
+        className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xs"
+      >
+        {subMenu.map((item) => {
+          const Icon = item.icon;
+          const active = section === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSection(item.id)}
+              title={item.subtitle}
+              className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                active
+                  ? "bg-[#163A70] text-white shadow-xs"
+                  : "text-slate-600 hover:bg-slate-100 hover:text-[#0F274A]"
+              }`}
+            >
+              <Icon
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  active ? "text-white" : "text-slate-400"
                 }`}
-              >
-                <Icon
-                  className={`mt-0.5 h-4 w-4 shrink-0 ${
-                    active ? "text-[#163A70]" : "text-slate-400"
-                  }`}
-                />
-                <div className="min-w-0">
-                  <div className="text-xs font-bold">{item.title}</div>
-                  <div className="truncate text-[10px] text-slate-500">
-                    {item.subtitle}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </aside>
+              />
+              <span>{item.tabLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-      {/* Right Settings Content */}
-      <section className="space-y-4 xl:col-span-9">
+      {/* Settings Content */}
+      <section className="space-y-4">
         {/* Top Save / Reset Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-5 py-4 shadow-xs">
           <div className="flex items-center gap-3">
