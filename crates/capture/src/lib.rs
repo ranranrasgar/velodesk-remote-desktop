@@ -312,6 +312,10 @@ impl TileDiffEncoder {
         let mut cur_hashes = Vec::with_capacity(total_tiles);
         let mut dirty_mask = vec![false; total_tiles];
         let mut dirty_count = 0usize;
+        let mut min_tx = cols;
+        let mut max_tx = 0usize;
+        let mut min_ty = rows;
+        let mut max_ty = 0usize;
 
         for ty in 0..rows {
             let py = (ty as u32) * TILE_SIZE;
@@ -325,6 +329,18 @@ impl TileDiffEncoder {
                 if geometry_changed || self.prev_hashes[idx] != h {
                     dirty_mask[idx] = true;
                     dirty_count += 1;
+                    if tx < min_tx {
+                        min_tx = tx;
+                    }
+                    if tx > max_tx {
+                        max_tx = tx;
+                    }
+                    if ty < min_ty {
+                        min_ty = ty;
+                    }
+                    if ty > max_ty {
+                        max_ty = ty;
+                    }
                 }
             }
         }
@@ -346,14 +362,24 @@ impl TileDiffEncoder {
         let high_motion = dirty_count * 100 > total_tiles * 55;
 
         if geometry_changed || keyframe_due || high_motion {
+            // Pace consecutive full-screen high-motion keyframes (~12 FPS max) so opening apps or
+            // full-screen scrolling never floods upload/TURN bandwidth and causes multi-second delay.
+            if high_motion
+                && !geometry_changed
+                && !self.force_next_keyframe
+                && self.last_keyframe.elapsed() < Duration::from_millis(80)
+            {
+                self.needs_refinement = true;
+                return Ok(Vec::new());
+            }
             self.force_next_keyframe = false;
             let quality = if high_motion && preset != QualityPreset::Ultra {
                 self.last_motion = Instant::now();
                 self.needs_refinement = true;
                 match preset {
-                    QualityPreset::Performance => 40,
-                    QualityPreset::Balanced => 46,
-                    QualityPreset::Ultra => 82,
+                    QualityPreset::Performance => 32,
+                    QualityPreset::Balanced => 38,
+                    QualityPreset::Ultra => 80,
                 }
             } else {
                 self.needs_refinement = false;
@@ -373,8 +399,47 @@ impl TileDiffEncoder {
             }]);
         }
 
-        // Coalesce horizontally adjacent dirty tiles per row into strips to minimize JPEG overhead.
         let tile_quality = base_quality_for_preset(preset);
+        let bbox_tiles = if dirty_count > 0 {
+            (max_tx - min_tx + 1) * (max_ty - min_ty + 1)
+        } else {
+            0
+        };
+
+        // When dirty tiles form a compact region (e.g. dragging a window or scrolling),
+        // emit ONE atomic bounding-box JPEG rect so the viewer repaints the entire moving
+        // region in a single drawImage call with zero horizontal tearing or ghosting.
+        if dirty_count > 0 && bbox_tiles <= dirty_count * 2 {
+            let px = (min_tx as u32) * TILE_SIZE;
+            let py = (min_ty as u32) * TILE_SIZE;
+            let end_x = (((max_tx + 1) as u32) * TILE_SIZE).min(base_w);
+            let end_y = (((max_ty + 1) as u32) * TILE_SIZE).min(base_h);
+            let tw = end_x - px;
+            let th = end_y - py;
+            let jpeg_bytes = encode_bgra_subrect(
+                base_bgra,
+                stride_bytes,
+                px as u16,
+                py as u16,
+                tw as u16,
+                th as u16,
+                tile_quality,
+                preset,
+            )?;
+            self.last_motion = Instant::now();
+            self.needs_refinement = true;
+            return Ok(vec![EncodedRegion {
+                x: px as u16,
+                y: py as u16,
+                width: tw as u16,
+                height: th as u16,
+                monitor_index,
+                encoding: FrameEncoding::JpegTile,
+                jpeg_bytes,
+            }]);
+        }
+
+        // Coalesce horizontally adjacent dirty tiles per row into strips when changes are far apart.
         let mut regions = Vec::new();
         for ty in 0..rows {
             let py = (ty as u32) * TILE_SIZE;
@@ -414,6 +479,7 @@ impl TileDiffEncoder {
             }
         }
         self.last_motion = Instant::now();
+        self.needs_refinement = true;
         Ok(regions)
     }
 
@@ -425,7 +491,7 @@ impl TileDiffEncoder {
         if !self.needs_refinement
             || self.last_bgra.is_empty()
             || self.prev_monitor != monitor_index
-            || self.last_motion.elapsed() < Duration::from_millis(450)
+            || self.last_motion.elapsed() < Duration::from_millis(350)
         {
             return Ok(Vec::new());
         }
@@ -453,7 +519,7 @@ impl TileDiffEncoder {
         monitor_index: usize,
         preset: QualityPreset,
     ) -> Result<Vec<EncodedRegion>, CaptureError> {
-        if !self.needs_refinement || self.last_motion.elapsed() < Duration::from_millis(450) {
+        if !self.needs_refinement || self.last_motion.elapsed() < Duration::from_millis(350) {
             return Ok(Vec::new());
         }
         self.needs_refinement = false;
@@ -480,9 +546,9 @@ impl Default for TileDiffEncoder {
 
 fn base_quality_for_preset(preset: QualityPreset) -> u8 {
     match preset {
-        QualityPreset::Performance => 50,
-        QualityPreset::Balanced => 66,
-        QualityPreset::Ultra => 82,
+        QualityPreset::Performance => 48,
+        QualityPreset::Balanced => 60,
+        QualityPreset::Ultra => 80,
     }
 }
 

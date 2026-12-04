@@ -27,8 +27,8 @@ export interface TransportCallbacks {
   onStats?: (stats: { rttMs: number | null; route: TransportRoute }) => void;
 }
 
-const VIDEO_BUFFER_HIGH_WATER = 256 * 1024;
-const AUDIO_BUFFER_HIGH_WATER = 192 * 1024;
+const VIDEO_BUFFER_HIGH_WATER = 96 * 1024;
+const AUDIO_BUFFER_HIGH_WATER = 64 * 1024;
 
 /**
  * Manages P2P WebRTC DataChannels (`velodesk-ctrl` and `velodesk-video`) with
@@ -123,10 +123,11 @@ export class PeerTransport {
       this.ctrlDc = this.pc.createDataChannel("velodesk-ctrl", { ordered: true });
       // Dedicated reliable bulk channel for multi-chunk keyframes and file transfers.
       this.bulkDc = this.pc.createDataChannel("velodesk-bulk", { ordered: true });
-      // Unordered + 0 retransmits avoids SCTP head-of-line blocking for low-latency dirty tiles & audio.
+      // Ordered, reliable video channel prevents out-of-order or dropped delta tiles
+      // (which otherwise cause permanent window-drag ghosting/tearing on stateful tile-diff).
+      // Control input and bulk file transfers stay isolated on separate DataChannels.
       this.videoDc = this.pc.createDataChannel("velodesk-video", {
-        ordered: false,
-        maxRetransmits: 0,
+        ordered: true,
       });
       this.wireCtrlChannel(this.ctrlDc);
       this.wireBulkChannel(this.bulkDc);
@@ -380,10 +381,10 @@ export class PeerTransport {
       if (this.droppedVideoFrameId === videoMeta.frameId) {
         return true;
       }
-      // Only drop on frame boundary (chunkIdx === 0) so multi-chunk keyframes are never torn mid-frame.
+      // Only drop on frame boundary (chunkIdx === 0) so multi-chunk frames are never torn mid-frame.
       const highWater =
         videoMeta.encoding === 0
-          ? VIDEO_BUFFER_HIGH_WATER * 4
+          ? VIDEO_BUFFER_HIGH_WATER * 2
           : VIDEO_BUFFER_HIGH_WATER;
       if (videoMeta.chunkIdx === 0 && bufferedAmount > highWater) {
         this.droppedVideoFrameId = videoMeta.frameId;

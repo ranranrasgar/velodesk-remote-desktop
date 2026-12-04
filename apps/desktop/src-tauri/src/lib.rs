@@ -867,11 +867,10 @@ fn start_host_stream(
                             return;
                         }
                         if stream_tx.capacity() < chunks.len() {
-                            if region.encoding == remote_core::FrameEncoding::Jpeg {
-                                // Ensure a dropped full keyframe is immediately retried on the next tick.
-                                encoder.force_keyframe();
-                            }
-                            continue;
+                            // Any dropped video region (keyframe or delta tile) desynchronizes the
+                            // viewer canvas from prev_hashes; force a clean full keyframe on the next tick.
+                            encoder.force_keyframe();
+                            break;
                         }
                         for chunk in chunks {
                             if enc_stop.load(Ordering::Relaxed) {

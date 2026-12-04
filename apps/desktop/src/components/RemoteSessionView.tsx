@@ -333,8 +333,8 @@ export function RemoteSessionView({
       if (frame.encoding === 0) {
         pendingQueueRef.current = [frame];
       } else {
-        if (pendingQueueRef.current.length >= 32) {
-          // If dirty tile queue builds up (e.g. slow link), drop backlog & request fresh keyframe
+        if (pendingQueueRef.current.length >= 12) {
+          // If dirty tile queue builds up, drop backlog immediately & request fresh keyframe
           pendingQueueRef.current = [];
           reqKfThrottled();
           return;

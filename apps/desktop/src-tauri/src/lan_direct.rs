@@ -199,7 +199,8 @@ impl LanDirectRuntime {
     }
 
     pub fn register_stream_channel(&self, session_id: &str) -> mpsc::Sender<Vec<u8>> {
-        let (tx, rx) = mpsc::channel(256);
+        // Keep queue shallow (32 chunks ≈ 512 KiB) to prevent multi-second frame bufferbloat.
+        let (tx, rx) = mpsc::channel(32);
         self.stream_rxs
             .lock()
             .unwrap()
