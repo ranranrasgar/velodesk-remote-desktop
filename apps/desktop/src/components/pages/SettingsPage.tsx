@@ -88,7 +88,6 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const [section, setSection] = useState<SettingsSection>("connection");
   const [deviceName, setDeviceName] = useState(identity.device_name);
-  const [signalingUrl, setSignalingUrl] = useState(identity.signaling_url);
   const [preset, setPreset] = useState<QualityPreset>(identity.quality_preset);
   const [maxFps, setMaxFps] = useState<number>(identity.max_fps);
   const [draft, setDraft] = useState<FullSettings>(() =>
@@ -154,7 +153,7 @@ export function SettingsPage({
     try {
       await onSaveSettings({
         deviceName: deviceName.trim() || identity.device_name,
-        signalingUrl: signalingUrl.trim(),
+        signalingUrl: identity.signaling_url,
         qualityPreset: preset,
         maxFps,
         settings: draft,
@@ -551,41 +550,32 @@ export function SettingsPage({
                   </select>
                 </div>
 
-                <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-600">
-                        URL Server Signaling / Relay
-                      </span>
-                      <span
-                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          signalingStatus === "online"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : signalingStatus === "connecting"
-                            ? "bg-amber-50 text-amber-700"
-                            : "bg-slate-100 text-slate-600"
-                        }`}
-                      >
-                        {signalingStatus === "online"
-                          ? "Online"
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <span className="text-slate-600">Status Server Relay</span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                      signalingStatus === "online"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : signalingStatus === "connecting"
+                        ? "bg-amber-50 text-amber-700"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        signalingStatus === "online"
+                          ? "bg-emerald-500"
                           : signalingStatus === "connecting"
-                          ? "Menghubungkan..."
-                          : "Offline"}
-                      </span>
-                    </div>
-                    <input
-                      value={signalingUrl}
-                      onChange={(e) => setSignalingUrl(e.target.value)}
-                      placeholder="wss://domain-anda/ws atau ws://IP-VPS:8787/ws"
-                      className="w-64 rounded-xl border border-slate-200 bg-[#F8FAFD] px-3 py-2 font-mono text-[11px]"
+                          ? "bg-amber-500"
+                          : "bg-slate-400"
+                      }`}
                     />
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-slate-500">
-                    Untuk beda jaringan internet, kedua perangkat wajib
-                    terhubung ke server signaling/relay publik yang sama (atau
-                    gunakan IP VPN seperti Tailscale/ZeroTier di kotak
-                    hubungan). LAN lokal otomatis berjalan tanpa server relay.
-                  </p>
+                    {signalingStatus === "online"
+                      ? "Terhubung (Online)"
+                      : signalingStatus === "connecting"
+                      ? "Menghubungkan..."
+                      : "Terputus (Offline)"}
+                  </span>
                 </div>
 
                 <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-slate-700">

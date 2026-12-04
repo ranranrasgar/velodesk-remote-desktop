@@ -1942,8 +1942,8 @@ export function App() {
     const offlineRelayError =
       !resolvedPeer && !cloudSig.isOpen()
         ? isLocalhostSig
-          ? `Perangkat tidak berada di LAN yang sama, sedangkan URL Server Signaling/Relay masih ${sigUrlTrimmed || "kosong (localhost)"}. Untuk remote beda jaringan/internet, jalankan Signaling Server di VPS dan isi URL-nya di Pengaturan → Koneksi, atau sambungkan langsung lewat IP VPN (Tailscale / ZeroTier / Radmin).`
-          : `Tidak dapat terhubung ke Server Signaling (${sigUrlTrimmed}). Pastikan server aktif dan koneksi internet tersedia.`
+          ? "Perangkat tidak berada di LAN yang sama dan layanan Server Relay internet belum aktif. Pastikan koneksi internet tersedia atau sambungkan langsung lewat LAN / VPN."
+          : "Tidak dapat terhubung ke Server Relay VeloDesk. Pastikan koneksi internet tersedia lalu coba lagi."
         : undefined;
 
     const newSession: OutgoingViewerSession = {
