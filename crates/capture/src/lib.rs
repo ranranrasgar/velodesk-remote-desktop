@@ -342,8 +342,8 @@ impl TileDiffEncoder {
         self.prev_monitor = monitor_index;
 
         let keyframe_due = self.force_next_keyframe
-            || self.last_keyframe.elapsed() >= Duration::from_secs(5);
-        let high_motion = dirty_count * 100 > total_tiles * 42;
+            || self.last_keyframe.elapsed() >= Duration::from_secs(20);
+        let high_motion = dirty_count * 100 > total_tiles * 55;
 
         if geometry_changed || keyframe_due || high_motion {
             self.force_next_keyframe = false;
@@ -351,9 +351,9 @@ impl TileDiffEncoder {
                 self.last_motion = Instant::now();
                 self.needs_refinement = true;
                 match preset {
-                    QualityPreset::Performance => 45,
-                    QualityPreset::Balanced => 55,
-                    QualityPreset::Ultra => 85,
+                    QualityPreset::Performance => 40,
+                    QualityPreset::Balanced => 46,
+                    QualityPreset::Ultra => 82,
                 }
             } else {
                 self.needs_refinement = false;
@@ -425,12 +425,12 @@ impl TileDiffEncoder {
         if !self.needs_refinement
             || self.last_bgra.is_empty()
             || self.prev_monitor != monitor_index
-            || self.last_motion.elapsed() < Duration::from_millis(220)
+            || self.last_motion.elapsed() < Duration::from_millis(450)
         {
             return Ok(Vec::new());
         }
         self.needs_refinement = false;
-        let quality = base_quality_for_preset(preset).max(78);
+        let quality = base_quality_for_preset(preset).max(70);
         let jpeg_bytes =
             encode_bgra_full(&self.last_bgra, self.prev_w as u16, self.prev_h as u16, quality, preset)?;
         self.last_keyframe = Instant::now();
@@ -453,11 +453,11 @@ impl TileDiffEncoder {
         monitor_index: usize,
         preset: QualityPreset,
     ) -> Result<Vec<EncodedRegion>, CaptureError> {
-        if !self.needs_refinement || self.last_motion.elapsed() < Duration::from_millis(220) {
+        if !self.needs_refinement || self.last_motion.elapsed() < Duration::from_millis(450) {
             return Ok(Vec::new());
         }
         self.needs_refinement = false;
-        let quality = base_quality_for_preset(preset).max(78);
+        let quality = base_quality_for_preset(preset).max(70);
         let jpeg_bytes = encode_bgra_full(base_bgra, base_w as u16, base_h as u16, quality, preset)?;
         self.last_keyframe = Instant::now();
         Ok(vec![EncodedRegion {
@@ -480,9 +480,9 @@ impl Default for TileDiffEncoder {
 
 fn base_quality_for_preset(preset: QualityPreset) -> u8 {
     match preset {
-        QualityPreset::Performance => 58,
-        QualityPreset::Balanced => 74,
-        QualityPreset::Ultra => 86,
+        QualityPreset::Performance => 50,
+        QualityPreset::Balanced => 66,
+        QualityPreset::Ultra => 82,
     }
 }
 

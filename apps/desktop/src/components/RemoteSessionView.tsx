@@ -12,6 +12,8 @@ import {
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Camera,
+  ChevronDown,
+  ChevronUp,
   Copy,
   FolderSync,
   Keyboard,
@@ -25,11 +27,13 @@ import {
   MousePointer2,
   Phone,
   Scissors,
+  Settings,
   Shield,
   Video,
   Volume2,
   VolumeX,
   Wifi,
+  X,
   Zap,
   ZoomIn,
   ZoomOut,
@@ -168,7 +172,9 @@ export function RemoteSessionView({
   const [drawerPinned, setDrawerPinned] = useState(true);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [zoom, setZoom] = useState<ZoomSetting>("fit");
-  const [fsHoverTop, setFsHoverTop] = useState(false);
+  const [fsBarCollapsed, setFsBarCollapsed] = useState(false);
+  const [fsMenu, setFsMenu] = useState<"actions" | "options" | "screen" | null>(null);
+  const [fsChatOpen, setFsChatOpen] = useState(false);
   const [elapsedSecs, setElapsedSecs] = useState(() =>
     Math.max(0, Math.floor((Date.now() - session.startedAt) / 1000))
   );
@@ -237,17 +243,18 @@ export function RemoteSessionView({
 
     const pumpDecode = () => {
       if (disposedRef.current || decodingRef.current) return;
-      const next = pendingQueueRef.current.shift();
-      if (!next) return;
+      if (pendingQueueRef.current.length === 0) return;
 
-      // Ignore incremental dirty tiles until at least one full base frame is painted
-      if (next.encoding !== 0 && !hasPaintedRef.current) {
+      // Drop leading incremental dirty tiles until at least one full base frame is painted
+      while (
+        pendingQueueRef.current.length > 0 &&
+        pendingQueueRef.current[0].encoding !== 0 &&
+        !hasPaintedRef.current
+      ) {
+        pendingQueueRef.current.shift();
         reqKfThrottled();
-        if (pendingQueueRef.current.length > 0) {
-          pumpDecode();
-        }
-        return;
       }
+      if (pendingQueueRef.current.length === 0) return;
 
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -257,38 +264,62 @@ export function RemoteSessionView({
       const ctx = ctxRef.current;
       if (!ctx) return;
 
-      decodingRef.current = true;
-      const blob = new Blob([next.bytes as Uint8Array<ArrayBuffer>], {
-        type: "image/jpeg",
-      });
+      // Batch up to 8 queued dirty tiles in parallel (or decode a single keyframe cleanly)
+      const batch: AssembledFrame[] = [];
+      const first = pendingQueueRef.current.shift()!;
+      batch.push(first);
+      if (first.encoding !== 0) {
+        while (
+          batch.length < 8 &&
+          pendingQueueRef.current.length > 0 &&
+          pendingQueueRef.current[0].encoding !== 0
+        ) {
+          batch.push(pendingQueueRef.current.shift()!);
+        }
+      }
 
-      createImageBitmap(blob)
-        .then((bitmap) => {
+      decodingRef.current = true;
+      Promise.all(
+        batch.map((frame) => {
+          const blob = new Blob([frame.bytes as Uint8Array<ArrayBuffer>], {
+            type: "image/jpeg",
+          });
+          return createImageBitmap(blob)
+            .then((bitmap) => ({ frame, bitmap }))
+            .catch(() => null);
+        })
+      )
+        .then((decoded) => {
           if (disposedRef.current || !canvasRef.current) {
-            bitmap.close();
+            for (const item of decoded) item?.bitmap.close();
             return;
           }
-          if (next.encoding === 0) {
-            if (
-              canvas.width !== bitmap.width ||
-              canvas.height !== bitmap.height
-            ) {
-              canvas.width = bitmap.width;
-              canvas.height = bitmap.height;
-              setResolution({ w: bitmap.width, h: bitmap.height });
+          let paintedAny = false;
+          for (const item of decoded) {
+            if (!item) continue;
+            const { frame, bitmap } = item;
+            if (frame.encoding === 0) {
+              if (
+                canvas.width !== bitmap.width ||
+                canvas.height !== bitmap.height
+              ) {
+                canvas.width = bitmap.width;
+                canvas.height = bitmap.height;
+                setResolution({ w: bitmap.width, h: bitmap.height });
+              }
+              ctx.drawImage(bitmap, 0, 0);
+            } else {
+              ctx.drawImage(bitmap, frame.x, frame.y);
             }
-            ctx.drawImage(bitmap, 0, 0);
-          } else {
-            ctx.drawImage(bitmap, next.x, next.y);
+            bitmap.close();
+            paintedAny = true;
           }
-          bitmap.close();
-          if (!hasPaintedRef.current) {
+          if (paintedAny && !hasPaintedRef.current) {
             hasPaintedRef.current = true;
             setHasFirstFrame(true);
             window.clearInterval(retryKfTimer);
           }
         })
-        .catch(() => {})
         .finally(() => {
           decodingRef.current = false;
           if (!disposedRef.current && pendingQueueRef.current.length > 0) {
@@ -592,6 +623,12 @@ export function RemoteSessionView({
           : "flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
       }
     >
+      <input
+        ref={fileInputRef}
+        type="file"
+        onChange={handleFilePicked}
+        className="hidden"
+      />
       {/* Top Module Session Toolbar — completely hidden in zero-frame Fullscreen */}
       {!isFullscreen && (
         <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2 text-xs">
@@ -840,12 +877,6 @@ export function RemoteSessionView({
                       <Lock className="h-3.5 w-3.5 text-slate-500" />
                       Kunci Layar Remote
                     </button>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      onChange={handleFilePicked}
-                      className="hidden"
-                    />
                     <button
                       onClick={() => {
                         fileInputRef.current?.click();
@@ -994,32 +1025,367 @@ export function RemoteSessionView({
               </div>
             )}
 
-            {/* Zero-frame Fullscreen Top-Center Exit Pill: container is pointer-events-none so top-left/top-right caption buttons stay clickable */}
+            {/* Compact UltraViewer-style Fullscreen Top-Center Floating Menu */}
             {isFullscreen && (
               <div className="pointer-events-none fixed inset-x-0 top-0 z-50 flex flex-col items-center">
-                <div
-                  onMouseEnter={() => setFsHoverTop(true)}
-                  className="pointer-events-auto h-1.5 w-44"
-                />
-                {fsHoverTop && (
-                  <div
-                    onMouseLeave={() => setFsHoverTop(false)}
-                    className="pointer-events-auto mt-1 flex items-center gap-2 rounded-full border border-white/15 bg-slate-900/95 px-3.5 py-1.5 text-[11px] font-semibold text-white shadow-xl backdrop-blur-md"
+                {fsBarCollapsed ? (
+                  <button
+                    type="button"
+                    onClick={() => setFsBarCollapsed(false)}
+                    className="pointer-events-auto inline-flex items-center gap-1.5 rounded-b-lg border border-t-0 border-slate-300 bg-white/95 px-3 py-0.5 text-[10px] font-semibold text-[#0F274A] shadow-md hover:bg-slate-50"
+                    title="Tampilkan Menu Fullscreen"
                   >
+                    <ChevronDown className="h-3 w-3 text-[#163A70]" />
                     <span>{session.hostName}</span>
-                    <span className="text-slate-400">· Tekan F11</span>
+                    <span className="text-slate-400">· {fps} FPS</span>
+                  </button>
+                ) : (
+                  <div className="pointer-events-auto relative flex items-center divide-x divide-slate-200 rounded-b-xl border border-t-0 border-slate-300/90 bg-white text-xs text-slate-800 shadow-lg">
+                    {/* Actions Dropdown */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFsMenu((m) => (m === "actions" ? null : "actions"))
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                          fsMenu === "actions"
+                            ? "bg-[#EEF4FF] text-[#163A70]"
+                            : "hover:bg-slate-100"
+                        }`}
+                      >
+                        <Zap className="h-3.5 w-3.5 text-amber-500" />
+                        <span>Aksi</span>
+                        <ChevronDown className="h-3 w-3 text-slate-400" />
+                      </button>
+                      {fsMenu === "actions" && (
+                        <div className="absolute left-0 top-full z-50 mt-1 w-56 rounded-xl border border-slate-200 bg-white p-1.5 text-[11px] shadow-xl">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = !controlEnabled;
+                              setControlEnabled(next);
+                              if (!next) releaseAllRemoteInputs();
+                              setFsMenu(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100"
+                          >
+                            <MousePointer2 className="h-3.5 w-3.5 text-[#163A70]" />
+                            {controlEnabled
+                              ? "Ubah ke Mode Lihat Saja"
+                              : "Aktifkan Kendali Remote"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSendControl({ type: "send_sas" });
+                              setFsMenu(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100"
+                          >
+                            <Shield className="h-3.5 w-3.5 text-slate-500" />
+                            Kirim Ctrl+Shift+Esc (TaskMgr)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSendControl({
+                                type: "remote_action_request",
+                                action: "lock_screen",
+                              });
+                              setFsMenu(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100"
+                          >
+                            <Lock className="h-3.5 w-3.5 text-slate-500" />
+                            Kunci Layar Remote
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onCopyRemoteText();
+                              setFsMenu(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100"
+                          >
+                            <Copy className="h-3.5 w-3.5 text-slate-500" />
+                            Salin Teks Remote
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!hasFirstFrame}
+                            onClick={() => {
+                              handleSnipCurrentFrame();
+                              setFsMenu(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40"
+                          >
+                            <Scissors className="h-3.5 w-3.5 text-slate-500" />
+                            Ambil Screenshot (Snip)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              fileInputRef.current?.click();
+                              setFsMenu(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100"
+                          >
+                            <FolderSync className="h-3.5 w-3.5 text-slate-500" />
+                            Kirim File Cepat ke Host
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Options Dropdown */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFsMenu((m) => (m === "options" ? null : "options"))
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                          fsMenu === "options"
+                            ? "bg-[#EEF4FF] text-[#163A70]"
+                            : "hover:bg-slate-100"
+                        }`}
+                      >
+                        <Settings className="h-3.5 w-3.5 text-slate-500" />
+                        <span>Opsi</span>
+                        <ChevronDown className="h-3 w-3 text-slate-400" />
+                      </button>
+                      {fsMenu === "options" && (
+                        <div className="absolute left-0 top-full z-50 mt-1 w-60 space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 text-[11px] shadow-xl">
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <div>
+                              <div className="mb-1 text-[10px] font-semibold text-slate-500">
+                                Kualitas
+                              </div>
+                              <select
+                                value={session.preset}
+                                onChange={(e) =>
+                                  onChangeQuality(
+                                    e.target.value as QualityPreset,
+                                    session.maxFps
+                                  )
+                                }
+                                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px]"
+                              >
+                                <option value="performance">Hemat</option>
+                                <option value="balanced">Seimbang</option>
+                                <option value="ultra">Ultra</option>
+                              </select>
+                            </div>
+                            <div>
+                              <div className="mb-1 text-[10px] font-semibold text-slate-500">
+                                Frame Rate
+                              </div>
+                              <select
+                                value={session.maxFps}
+                                onChange={(e) =>
+                                  onChangeQuality(
+                                    session.preset,
+                                    Number(e.target.value)
+                                  )
+                                }
+                                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px]"
+                              >
+                                <option value={15}>15 FPS</option>
+                                <option value={30}>30 FPS</option>
+                                <option value={60}>60 FPS</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div className="space-y-1 border-t border-slate-100 pt-1.5">
+                            {onToggleHostAudio && (
+                              <button
+                                type="button"
+                                onClick={onToggleHostAudio}
+                                className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left hover:bg-slate-100"
+                              >
+                                <span className="inline-flex items-center gap-2">
+                                  {hostAudioMuted ? (
+                                    <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                                  ) : (
+                                    <Volume2 className="h-3.5 w-3.5 text-emerald-600" />
+                                  )}
+                                  Suara Perangkat Remote
+                                </span>
+                                <span className="text-[10px] font-bold text-slate-500">
+                                  {hostAudioMuted ? "Off" : "On"}
+                                </span>
+                              </button>
+                            )}
+                            {onStartVoiceCall && (
+                              <button
+                                type="button"
+                                disabled={hasActiveCall}
+                                onClick={() => {
+                                  onStartVoiceCall();
+                                  setFsMenu(null);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40"
+                              >
+                                <Phone className="h-3.5 w-3.5 text-[#163A70]" />
+                                Panggilan Suara
+                              </button>
+                            )}
+                            {onStartVideoCall && (
+                              <button
+                                type="button"
+                                disabled={hasActiveCall}
+                                onClick={() => {
+                                  onStartVideoCall();
+                                  setFsMenu(null);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40"
+                              >
+                                <Video className="h-3.5 w-3.5 text-[#163A70]" />
+                                Video Call
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Screen Dropdown */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFsMenu((m) => (m === "screen" ? null : "screen"))
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                          fsMenu === "screen"
+                            ? "bg-[#EEF4FF] text-[#163A70]"
+                            : "hover:bg-slate-100"
+                        }`}
+                      >
+                        <Monitor className="h-3.5 w-3.5 text-[#163A70]" />
+                        <span>Layar</span>
+                        <ChevronDown className="h-3 w-3 text-slate-400" />
+                      </button>
+                      {fsMenu === "screen" && (
+                        <div className="absolute left-0 top-full z-50 mt-1 w-52 space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 text-[11px] shadow-xl">
+                          <div>
+                            <div className="mb-1 text-[10px] font-semibold text-slate-500">
+                              Skala Tampilan
+                            </div>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(["fit", 75, 100, 125, 150] as const).map((z) => (
+                                <button
+                                  key={String(z)}
+                                  type="button"
+                                  onClick={() => {
+                                    setZoom(z);
+                                    setFsMenu(null);
+                                  }}
+                                  className={`rounded-lg px-2 py-1 text-[10px] font-semibold ${
+                                    zoom === z
+                                      ? "bg-[#163A70] text-white"
+                                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                  }`}
+                                >
+                                  {z === "fit" ? "Fit" : `${z}%`}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          {session.monitors.length > 1 && (
+                            <div className="border-t border-slate-100 pt-1.5">
+                              <div className="mb-1 text-[10px] font-semibold text-slate-500">
+                                Pilih Monitor
+                              </div>
+                              <select
+                                value={session.activeMonitor}
+                                onChange={(e) => {
+                                  onSelectMonitor(Number(e.target.value));
+                                  setFsMenu(null);
+                                }}
+                                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px]"
+                              >
+                                {session.monitors.map((m) => (
+                                  <option key={m.index} value={m.index}>
+                                    {m.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFsMenu(null);
+                              onToggleFullscreen();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg border-t border-slate-100 px-2 pt-2 pb-1 text-left font-semibold text-[#163A70] hover:bg-slate-50"
+                          >
+                            <Minimize2 className="h-3.5 w-3.5" />
+                            Keluar Fullscreen (F11)
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Chat Toggle */}
                     <button
-                      onClick={onToggleFullscreen}
-                      className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-2.5 py-0.5 text-[11px] text-white hover:bg-blue-500"
+                      type="button"
+                      onClick={() => {
+                        setFsMenu(null);
+                        setFsChatOpen((v) => !v);
+                      }}
+                      className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                        fsChatOpen
+                          ? "bg-[#EEF4FF] text-[#163A70]"
+                          : "hover:bg-slate-100"
+                      }`}
                     >
-                      <Minimize2 className="h-3 w-3" /> Keluar Fullscreen
+                      <MessageSquare className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                      <span>Chat</span>
+                      {chatMessages.length > 0 && !fsChatOpen && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                      )}
                     </button>
-                    <button
-                      onClick={onDisconnect}
-                      className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] text-white hover:bg-rose-500"
-                    >
-                      <LogOut className="h-3 w-3" /> Akhiri
-                    </button>
+
+                    {/* Compact Route & FPS + Window Controls */}
+                    <div className="flex items-center gap-1 px-2 py-1 text-[10px] text-slate-500">
+                      <span className="hidden font-mono sm:inline">
+                        {routeLabel}
+                        {rttMs !== null ? ` ${rttMs}ms` : ""} · {fps} FPS
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFsMenu(null);
+                          setFsBarCollapsed(true);
+                        }}
+                        className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                        title="Sembunyikan Menu ke Atas"
+                      >
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFsMenu(null);
+                          onToggleFullscreen();
+                        }}
+                        className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-[#163A70]"
+                        title="Keluar Fullscreen (F11)"
+                      >
+                        <Minimize2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onDisconnect}
+                        className="rounded p-1 text-rose-600 hover:bg-rose-50"
+                        title="Akhiri Sesi Remote"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1035,7 +1401,10 @@ export function RemoteSessionView({
               }}
               onContextMenu={(e) => e.preventDefault()}
               onPointerMove={handlePointerMove}
-              onPointerDown={(e) => handlePointerButton(e, true)}
+              onPointerDown={(e) => {
+                if (fsMenu) setFsMenu(null);
+                handlePointerButton(e, true);
+              }}
               onPointerUp={(e) => handlePointerButton(e, false)}
               onPointerCancel={releaseAllRemoteInputs}
               onLostPointerCapture={() => {
@@ -1058,29 +1427,44 @@ export function RemoteSessionView({
           </div>
         </div>
 
-        {/* Right Side Panel: Chat & Berbagi — hidden in zero-frame Fullscreen */}
-        {!isFullscreen && (drawerOpen || drawerPinned) && (
-          <SessionShareDrawer
-            session={session}
-            messages={chatMessages}
-            clipboardSnippets={clipboardSnippets}
-            transferHistory={transferHistory}
-            pinned={drawerPinned}
-            onTogglePin={() => setDrawerPinned((v) => !v)}
-            onClose={() => {
-              setDrawerPinned(false);
-              setDrawerOpen(false);
-            }}
-            onSendChatText={onSendChatText}
-            onSendChatFile={onSendChatFile}
-            onTriggerSnipToChat={handleSnipCurrentFrame}
-            onPullRemoteClipboard={onPullRemoteClipboard}
-            onPushLocalClipboard={onPushLocalClipboard}
-            onCopyRemoteSelection={onCopyRemoteText}
-            onSaveAttachment={onSaveChatAttachment}
-            onCopySnippetText={onCopySnippetText}
-            onOpenDualPane={() => onSwitchToFiles?.()}
-          />
+        {/* Right Side Panel: Chat & Berbagi — docked in normal mode, floating in Fullscreen when toggled */}
+        {((!isFullscreen && (drawerOpen || drawerPinned)) ||
+          (isFullscreen && fsChatOpen)) && (
+          <div
+            className={
+              isFullscreen
+                ? "fixed right-2 top-11 bottom-2 z-40 flex shadow-2xl"
+                : "flex"
+            }
+          >
+            <SessionShareDrawer
+              session={session}
+              messages={chatMessages}
+              clipboardSnippets={clipboardSnippets}
+              transferHistory={transferHistory}
+              pinned={isFullscreen ? false : drawerPinned}
+              onTogglePin={() => {
+                if (!isFullscreen) setDrawerPinned((v) => !v);
+              }}
+              onClose={() => {
+                if (isFullscreen) {
+                  setFsChatOpen(false);
+                } else {
+                  setDrawerPinned(false);
+                  setDrawerOpen(false);
+                }
+              }}
+              onSendChatText={onSendChatText}
+              onSendChatFile={onSendChatFile}
+              onTriggerSnipToChat={handleSnipCurrentFrame}
+              onPullRemoteClipboard={onPullRemoteClipboard}
+              onPushLocalClipboard={onPushLocalClipboard}
+              onCopyRemoteSelection={onCopyRemoteText}
+              onSaveAttachment={onSaveChatAttachment}
+              onCopySnippetText={onCopySnippetText}
+              onOpenDualPane={() => onSwitchToFiles?.()}
+            />
+          </div>
         )}
       </div>
     </div>

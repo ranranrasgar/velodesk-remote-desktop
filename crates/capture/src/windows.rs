@@ -178,12 +178,14 @@ impl WindowsCapturer {
                 }
             }
 
-            if state.sent_initial_frame
-                && frame_info.LastPresentTime == 0
-                && frame_info.AccumulatedFrames == 0
-            {
+            if frame_info.LastPresentTime == 0 && frame_info.AccumulatedFrames == 0 {
                 let _ = state.duplication.ReleaseFrame();
-                return Ok(CaptureTick::Unchanged);
+                if state.sent_initial_frame {
+                    return Ok(CaptureTick::Unchanged);
+                }
+                // Desktop image is not yet populated by DXGI (uninitialized/black);
+                // fall back to GDI for the initial frame instead of emitting a black keyframe.
+                return Err(());
             }
 
             let Some(res) = desktop_res else {

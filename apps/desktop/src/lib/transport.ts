@@ -154,11 +154,16 @@ export class PeerTransport {
 
     this.statsTimer = window.setInterval(() => this.pollStats(), 2000);
     if (this.role === "viewer") {
+      let lastRecoverKfAt = 0;
       this.recoverTimer = window.setInterval(() => {
-        if (!this.closed && this.assembler.pruneExpiredIncomplete(450)) {
-          this.sendControl({ type: "request_keyframe" });
+        if (!this.closed && this.assembler.pruneExpiredIncomplete(1200)) {
+          const now = Date.now();
+          if (now - lastRecoverKfAt >= 3000) {
+            lastRecoverKfAt = now;
+            this.sendControl({ type: "request_keyframe" });
+          }
         }
-      }, 450);
+      }, 900);
     }
   }
 
@@ -304,7 +309,6 @@ export class PeerTransport {
   sendBinaryPacket(packet: Uint8Array): boolean {
     const isVideo = packet.length > 0 && packet[0] === MAGIC_VIDEO_CHUNK;
     const isAudio = packet.length > 0 && packet[0] === MAGIC_AUDIO_FRAME;
-    const dc = isVideo || isAudio ? this.videoDc : this.ctrlDc;
     let videoMeta: { frameId: number; chunkIdx: number; encoding: number } | null =
       null;
     if (isVideo && packet.length >= 11) {
@@ -315,6 +319,15 @@ export class PeerTransport {
         encoding: packet[10],
       };
     }
+    // Route full keyframes (encoding === 0) over the reliable ordered control channel
+    // so multi-chunk keyframes are never silently lost over TURN / lossy links, while
+    // keeping small dirty tiles and audio on the unordered low-latency video channel.
+    const isKeyframe = videoMeta !== null && videoMeta.encoding === 0;
+    const dc = isKeyframe
+      ? this.ctrlDc
+      : isVideo || isAudio
+      ? this.videoDc
+      : this.ctrlDc;
 
     const shouldBackpressureDrop = (bufferedAmount: number): boolean => {
       if (isAudio) {

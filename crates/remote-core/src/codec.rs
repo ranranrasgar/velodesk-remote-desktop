@@ -1,7 +1,7 @@
 use crate::CoreError;
 
-/// Safe chunk size across WebRTC SCTP DataChannels (~32 KiB cuts chunk count in half vs 16 KiB).
-pub const MAX_CHUNK_PAYLOAD: usize = 32 * 1024;
+/// Safe chunk size across WebRTC SCTP DataChannels & TURN (16 KiB avoids SCTP fragmentation drops).
+pub const MAX_CHUNK_PAYLOAD: usize = 16 * 1024;
 
 const MAGIC_VIDEO_CHUNK: u8 = 0x01;
 const MAGIC_FILE_CHUNK: u8 = 0x02;
@@ -256,7 +256,8 @@ mod tests {
             &payload,
             MAX_CHUNK_PAYLOAD,
         );
-        assert_eq!(chunks.len(), 3);
+        let expected_chunks = payload.len().div_ceil(MAX_CHUNK_PAYLOAD);
+        assert_eq!(chunks.len(), expected_chunks);
 
         let mut reassembled = Vec::new();
         for (i, chunk) in chunks.iter().enumerate() {
@@ -264,7 +265,7 @@ mod tests {
                 Packet::VideoChunk { header, payload } => {
                     assert_eq!(header.frame_id, 77);
                     assert_eq!(header.chunk_idx, i as u16);
-                    assert_eq!(header.total_chunks, 3);
+                    assert_eq!(header.total_chunks, expected_chunks as u16);
                     assert_eq!(header.monitor_idx, 1);
                     assert_eq!(header.encoding, FrameEncoding::Jpeg);
                     assert_eq!(header.width, 1920);
